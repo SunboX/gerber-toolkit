@@ -4,7 +4,7 @@ import { GerberCircuitJsonConnectivity } from './GerberCircuitJsonConnectivity.m
 const MM_TO_MIL = 39.37007874015748
 
 /**
- * Exports a canonical CircuitJSON document to the OpenBoardView / FlexBV BRD2
+ * Exports a canonical CircuitJSON document to the OpenBoardView BRD2
  * boardview format (the `BRDOUT:` / `NETS:` / `PARTS:` / `PINS:` ASCII form
  * that OpenBoardView reads natively).
  *

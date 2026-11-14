@@ -176,7 +176,7 @@ project, and download every available output:
 - Pick-and-place CSV and fabrication notes JSON when the source metadata
   provides components or notes
 - Specctra DSN routing (`.dsn`) when the document contains routable geometry
-- Boardview (`.brd`, OpenBoardView/FlexBV BRD2) when the source
+- Boardview (`.brd`, OpenBoardView BRD2) when the source
   carries component and pad metadata
 - KiCad PCB (`.kicad_pcb`) with copper traces, pours, pads, and nets — the
   format to use when you need to _see_ the copper (KiCad, BVSense, and other
