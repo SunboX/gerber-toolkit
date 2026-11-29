@@ -156,6 +156,58 @@ const nativeSvg = GerberPcbSvgRenderer.render(nativeDocument)
 const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 ```
 
+## Conversion GUI
+
+A local browser GUI converts fabrication packages without writing any code.
+Start it from the repository root:
+
+```bash
+npm run gui        # or: node gui/serve.mjs
+```
+
+Then open <http://127.0.0.1:8461>. Use `--port <n>` to choose another port.
+Add Gerber, Excellon, and ZIP files (or drag them onto the page), load the
+project, and download every available output:
+
+- CircuitJSON model (`.circuit.json`)
+- Combined PCB SVG (`.pcb.svg`) and one SVG per layer in a ZIP archive
+- Bill of materials HTML (`.bom.html`)
+- 3D scene JSON (`.scene3d.json`)
+- Pick-and-place CSV and fabrication notes JSON when the source metadata
+  provides components or notes
+- Specctra DSN routing (`.dsn`) when the document contains routable geometry
+- Boardview (`.brd`, OpenBoardView BRD2) when the source
+  carries component and pad metadata
+- KiCad PCB (`.kicad_pcb`) with copper traces, pours, pads, and nets — the
+  format to use when you need to _see_ the copper (KiCad, BVSense, and other
+  viewers render it)
+
+Use **Download all (ZIP)** to bundle every available output into one archive.
+
+Boardview export derives pad nets from copper connectivity: it unions each
+layer's pads, traces, and pours so pads sharing copper get the same net, and
+labels them with the real net name wherever the source carries one (X2 `%TO.N`
+attributes) or a stable `Net_N` otherwise. Component reference designators and
+pin names still require component metadata (X2 `%TO`/`%TF` or a netlist); bare
+copper files therefore yield a connectivity-accurate boardview with generic
+part names rather than a full CAD-quality one.
+
+Formats that the loaded data cannot support are listed as unavailable with
+the reason, matching the toolkit's honest availability model. Everything
+runs locally in the browser; no file content leaves the machine.
+
+### Desktop app (Electron)
+
+The same GUI runs as a desktop window. Electron is a dev dependency
+(`npm install` pulls it in); launch it from the repository root:
+
+```bash
+npm run electron
+```
+
+It starts the bundled static server on a private loopback port and opens the
+converter in one window — no separate `serve.mjs` process required.
+
 ## Documentation
 
 - [API](docs/api.md)
