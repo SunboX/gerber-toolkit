@@ -66,6 +66,12 @@ files become physical opening images, and partially intersected copper is split
 into covered and exposed BREP rows. If polarity needs a domain but no profile is
 available, aggregate fabrication bounds are used with an explicit diagnostic.
 
+Strokes and oval pads have round ends in composed areas and mask openings. A
+stroke covers every place its round pen reaches, also beyond the center of an arc,
+and a stroke without a length is a dot. A half circle has 16 sides, and a side of
+an arc spans five degrees at most. Lines of an aperture macro keep their square
+ends.
+
 Composed borders lie on a grid of 0.000001 mm, and every step of the computation
 moves them by less than 0.000002 mm. An area that cannot be computed is missing
 from `model` and reported in `diagnostics`:

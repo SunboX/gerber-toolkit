@@ -71,6 +71,11 @@ package unreadable, and a failure that is left costs one area or one layer and
 is reported. Large packages open several times faster. See the
 [0.4.6 release notes](docs/release-notes-v0.4.6.md).
 
+Version 0.4.7 gives strokes and oval pads their round ends in every computed
+area. Up to 0.4.6 the ends were cut into the stroke instead of added to it, so
+copper, legend, and mask openings came out too short. See the
+[0.4.7 release notes](docs/release-notes-v0.4.7.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -98,6 +103,8 @@ interaction, and native 3D APIs remain available from
   extension namespace.
 - Uses bounded polygon composition only for artwork that needs it; ordinary
   traces and pads retain their compact canonical rows and stable identities.
+- Draws strokes and oval pads with round ends in every computed area, as the
+  native renderer does.
 - Computes areas on a fixed grid with exact decisions. An area or layer that
   cannot be computed is reported and does not cost the others.
 - Runs locally; parsing does not send source data over the network.
@@ -175,6 +182,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.7 release notes](docs/release-notes-v0.4.7.md)
 - [0.4.6 release notes](docs/release-notes-v0.4.6.md)
 - [0.4.5 release notes](docs/release-notes-v0.4.5.md)
 - [0.4.4 release notes](docs/release-notes-v0.4.4.md)
@@ -188,6 +196,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [Testing and performance](docs/testing.md)
 - [Library scope](spec/library-scope.md)
 - [Robust layer areas](spec/robust-layer-areas.md)
+- [Round stroke ends](spec/round-stroke-ends.md)
 
 ## Development
 

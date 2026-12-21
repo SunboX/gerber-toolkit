@@ -30,6 +30,11 @@ borders that do not cross. Invented layers that earlier versions could not
 compute have to open completely, and layers with a forced failure have to be
 reported without costing the others.
 
+Strokes and oval pads are compared with the shape a round pen draws, which the
+tests work out from the distance to the center line and not from a polygon.
+Lines and arcs of every length and direction, pens that reach over the center of
+their arc, openings, and layers of random dark and clear strokes are covered.
+
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable
 0.1.21 baseline. It enforces both relative regression limits and absolute time

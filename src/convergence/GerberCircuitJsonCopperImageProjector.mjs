@@ -1,7 +1,7 @@
 import { GerberAreaCanvas } from '../core/area/GerberAreaCanvas.mjs'
 import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
 import { GerberCircuitJsonApertureHoleProjector } from './GerberCircuitJsonApertureHoleProjector.mjs'
-import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
+import { GerberCircuitJsonRoundStroke } from './GerberCircuitJsonRoundStroke.mjs'
 import { GerberCircuitJsonSquareStroke } from './GerberCircuitJsonSquareStroke.mjs'
 
 const CURVE_SEGMENTS = 32
@@ -140,20 +140,17 @@ export class GerberCircuitJsonCopperImageProjector {
             )
         }
         if (primitive?.type === 'line' || primitive?.type === 'arc') {
-            const points =
-                primitive.type === 'arc'
-                    ? GerberCircuitJsonArcSampler.points(primitive)
-                    : [
-                          { x: primitive.x1, y: primitive.y1 },
-                          { x: primitive.x2, y: primitive.y2 }
-                      ]
+            const width = GerberCircuitJsonCopperImageProjector.#positive(
+                primitive.width
+            )
             return GerberCircuitJsonCopperImageProjector.#polygon(
-                GerberCircuitJsonCopperImageProjector.#stroke(
-                    points,
-                    GerberCircuitJsonCopperImageProjector.#positive(
-                        primitive.width
-                    )
-                )
+                primitive.type === 'arc'
+                    ? GerberCircuitJsonRoundStroke.arc(primitive, width)
+                    : GerberCircuitJsonRoundStroke.line(
+                          { x: primitive.x1, y: primitive.y1 },
+                          { x: primitive.x2, y: primitive.y2 },
+                          width
+                      )
             )
         }
         if (primitive?.type !== 'flash') return []
@@ -576,78 +573,6 @@ export class GerberCircuitJsonCopperImageProjector {
     }
 
     /**
-     * Builds a round-ended stroke envelope for a sampled centerline.
-     * @param {{ x: number, y: number }[]} points Centerline.
-     * @param {number} width Width.
-     * @returns {{ x: number, y: number }[]} Stroke polygon.
-     */
-    static #stroke(points, width) {
-        if (points.length < 2) return []
-        const left = []
-        const right = []
-        for (let index = 0; index < points.length; index += 1) {
-            const previous = points[Math.max(0, index - 1)]
-            const next = points[Math.min(points.length - 1, index + 1)]
-            const length = Math.hypot(next.x - previous.x, next.y - previous.y)
-            if (!length) continue
-            const nx = (-(next.y - previous.y) / length) * (width / 2)
-            const ny = ((next.x - previous.x) / length) * (width / 2)
-            left.push({
-                x: Number(points[index].x) + nx,
-                y: Number(points[index].y) + ny
-            })
-            right.push({
-                x: Number(points[index].x) - nx,
-                y: Number(points[index].y) - ny
-            })
-        }
-        if (!left.length) return []
-        const end = points.at(-1)
-        const start = points[0]
-        const endAngle = Math.atan2(
-            points.at(-1).y - points.at(-2).y,
-            points.at(-1).x - points.at(-2).x
-        )
-        const startAngle = Math.atan2(
-            points[1].y - points[0].y,
-            points[1].x - points[0].x
-        )
-        const endCap = GerberCircuitJsonCopperImageProjector.#arcPoints(
-            end,
-            width / 2,
-            endAngle + Math.PI / 2,
-            endAngle - Math.PI / 2
-        )
-        const startCap = GerberCircuitJsonCopperImageProjector.#arcPoints(
-            start,
-            width / 2,
-            startAngle - Math.PI / 2,
-            startAngle + Math.PI / 2
-        )
-        return [...left, ...endCap, ...right.reverse(), ...startCap]
-    }
-
-    /**
-     * Samples one directed semicircle.
-     * @param {{ x: number, y: number }} center Center.
-     * @param {number} radius Radius.
-     * @param {number} start Start radians.
-     * @param {number} end End radians.
-     * @returns {{ x: number, y: number }[]} Points.
-     */
-    static #arcPoints(center, radius, start, end) {
-        let delta = end - start
-        while (delta <= 0) delta += Math.PI * 2
-        return Array.from({ length: CURVE_SEGMENTS / 2 }, (_, index) => {
-            const angle = start + (delta * (index + 1)) / (CURVE_SEGMENTS / 2)
-            return {
-                x: Number(center.x) + Math.cos(angle) * radius,
-                y: Number(center.y) + Math.sin(angle) * radius
-            }
-        })
-    }
-
-    /**
      * Builds a true rotated capsule outline.
      * @param {number} x Center X.
      * @param {number} y Center Y.
@@ -657,26 +582,15 @@ export class GerberCircuitJsonCopperImageProjector {
      * @returns {{ x: number, y: number }[]} Capsule points.
      */
     static #capsule(x, y, width, height, rotation) {
-        const horizontal = width >= height
         const diameter = Math.min(width, height)
-        const span = Math.max(width, height) - diameter
-        const points = horizontal
-            ? GerberCircuitJsonCopperImageProjector.#stroke(
-                  [
-                      { x: x - span / 2, y },
-                      { x: x + span / 2, y }
-                  ],
-                  diameter
-              )
-            : GerberCircuitJsonCopperImageProjector.#stroke(
-                  [
-                      { x, y: y - span / 2 },
-                      { x, y: y + span / 2 }
-                  ],
-                  diameter
-              )
+        const reachX = (width - diameter) / 2
+        const reachY = (height - diameter) / 2
         return GerberCircuitJsonCopperImageProjector.#rotatePoints(
-            points,
+            GerberCircuitJsonRoundStroke.line(
+                { x: x - reachX, y: y - reachY },
+                { x: x + reachX, y: y + reachY },
+                diameter
+            ),
             rotation,
             x,
             y

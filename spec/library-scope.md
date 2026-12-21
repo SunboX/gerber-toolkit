@@ -17,6 +17,8 @@ extensions.
   mask/polarity state, and explicit X2 ownership/connectivity facts.
 - Areas of any drawable artwork, computed without failing on nearly equal edges;
   an area that still fails is reported and costs no other layer.
+- Strokes and oval pads with round ends in every computed area, the same shape the
+  native renderer draws.
 - Common immutable envelopes, assets, diagnostics, errors, progress,
   cancellation, archive limits, workers, and capability discovery.
 - Shared CircuitJSON rendering, interaction, query, manufacturing, simulation,

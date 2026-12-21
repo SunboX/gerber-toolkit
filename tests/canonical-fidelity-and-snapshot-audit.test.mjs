@@ -350,8 +350,9 @@ test('fully covered or open copper retains canonical trace and pad rows', () => 
         '%ADD10C,1.000*%',
         'D10*',
         'X010000Y010000D03*',
-        'X020000Y010000D02*',
-        'X040000Y010000D01*',
+        // Its round end stays 0.5 mm beside the opening.
+        'X030000Y010000D02*',
+        'X050000Y010000D01*',
         'M02*'
     ].join('\n')
     const mask = [

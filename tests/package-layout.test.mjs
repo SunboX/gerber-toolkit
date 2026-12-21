@@ -28,7 +28,7 @@ test('package exposes gerber parser and renderer entrypoints', async () => {
     assert.equal(pkg.scripts.test, 'node --test')
 })
 
-test('package publishes the 0.4.6 release with its historical notes', async () => {
+test('package publishes the 0.4.7 release with its historical notes', async () => {
     const [
         rawPackage,
         readme,
@@ -52,11 +52,12 @@ test('package publishes the 0.4.6 release with its historical notes', async () =
         readPackageFile('docs/release-notes-v0.4.3.md'),
         readPackageFile('docs/release-notes-v0.4.4.md'),
         readPackageFile('docs/release-notes-v0.4.5.md'),
-        readPackageFile('docs/release-notes-v0.4.6.md')
+        readPackageFile('docs/release-notes-v0.4.6.md'),
+        readPackageFile('docs/release-notes-v0.4.7.md')
     ])
     const pkg = JSON.parse(rawPackage)
 
-    assert.equal(pkg.version, '0.4.6')
+    assert.equal(pkg.version, '0.4.7')
     assert.equal(pkg.files.includes('docs'), true)
     assert.match(readme, /docs\/release-notes-v0\.2\.0\.md/)
     assert.match(readme, /docs\/release-notes-v0\.3\.0\.md/)
@@ -67,6 +68,7 @@ test('package publishes the 0.4.6 release with its historical notes', async () =
     assert.match(readme, /docs\/release-notes-v0\.4\.4\.md/)
     assert.match(readme, /docs\/release-notes-v0\.4\.5\.md/)
     assert.match(readme, /docs\/release-notes-v0\.4\.6\.md/)
+    assert.match(readme, /docs\/release-notes-v0\.4\.7\.md/)
     assert.match(v020, /^# gerber-toolkit 0\.2\.0/m)
     assert.match(v030, /^# gerber-toolkit 0\.3\.0/m)
     assert.match(v040, /^# gerber-toolkit 0\.4\.0/m)
