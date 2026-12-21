@@ -49,7 +49,8 @@ ownership; absent attributes never produce guessed connectivity.
 
 Project ZIP input is inspected before inflation, enforces entry/depth/byte and
 compression-ratio limits, normalizes member paths, verifies metadata and CRC,
-and retains non-fabrication companions according to `decodeAssets`.
+and retains non-fabrication companions according to `decodeAssets`. Members are
+unpacked one by one, so a damaged one is reported without costing the others.
 
 ```js
 import { ToolkitCapabilities } from 'gerber-toolkit/capabilities'

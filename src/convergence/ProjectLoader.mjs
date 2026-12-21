@@ -10,6 +10,7 @@ import {
     ProjectResult
 } from 'circuitjson-toolkit/project'
 
+import { GerberFabricationText } from '../core/gerber/GerberFabricationText.mjs'
 import { GerberParser } from '../core/gerber/GerberParser.mjs'
 import { GerberDocumentBuilder } from './GerberDocumentBuilder.mjs'
 import { GerberAsyncInputOwnership } from './GerberAsyncInputOwnership.mjs'
@@ -168,7 +169,7 @@ export class ProjectLoader {
             },
             progress
         )
-        const state = ProjectLoader.#buildState()
+        const state = ProjectLoader.#buildState(classified)
         for (let index = 0; index < classified.candidates.length; index += 1) {
             await ProjectLoader.#yieldTurn()
             ProjectLoader.#assertNotCancelled(normalized.signal)
@@ -224,37 +225,24 @@ export class ProjectLoader {
                 options.archiveLimits.maxEntries,
                 count
             )
-            const names = []
-            let supported = false
+            const prepared = []
             for (let index = 0; index < count; index += 1) {
                 const fields = ParserInput.plainFields(
                     descriptors[String(index)].value,
                     'Gerber project entry must be a plain object.'
                 )
-                const name = ArchiveEntryPath.normalize(fields.name)
-                names.push(name)
                 if (!ParserInput.isData(fields.data)) return false
-                if (!name.toLowerCase().endsWith('.zip')) {
-                    if (
-                        Parser.supports({ fileName: name, data: fields.data })
-                    ) {
-                        supported = true
-                    }
-                    continue
-                }
-                const archiveBytes = ParserInput.bytes(fields.data)
-                if (
-                    GerberProjectArchive.supports(
-                        name,
-                        archiveBytes,
-                        options.archiveLimits
-                    )
-                ) {
-                    supported = true
-                }
+                prepared.push({
+                    name: ArchiveEntryPath.normalize(fields.name),
+                    bytes: fields.data
+                })
             }
-            ArchiveEntryPath.unique(names)
-            return supported
+            ArchiveEntryPath.unique(prepared.map((entry) => entry.name))
+            return GerberProjectArchive.expand(
+                prepared,
+                options.archiveLimits,
+                0
+            ).entries.some(ProjectLoader.#isFabrication)
         } catch {
             return false
         }
@@ -374,13 +362,10 @@ export class ProjectLoader {
             options.archiveLimits.maxEntries,
             count
         )
-        const expanded = []
+        const prepared = []
         const attachedAssets = []
-        const originalNames = []
         let totalBytes = 0
         let accountedBytes = 0
-        let expandedBytes = 0
-        let archiveExpanded = false
         for (let index = 0; index < count; index += 1) {
             const entry = descriptors[String(index)].value
             const fields = ParserInput.plainFields(
@@ -388,7 +373,6 @@ export class ProjectLoader {
                 'Gerber project entry must be a plain object.'
             )
             const name = ArchiveEntryPath.normalize(fields.name)
-            originalNames.push(name)
             if (!ParserInput.isData(fields.data)) {
                 throw ProjectLoader.#inputError(
                     new TypeError('Gerber project entry data is invalid.'),
@@ -463,56 +447,22 @@ export class ProjectLoader {
                     throw ProjectLoader.#inputError(error, name)
                 }
             }
-            if (name.toLowerCase().endsWith('.zip')) {
-                archiveExpanded = true
-                const extracted = GerberProjectArchive.expand(
-                    name,
-                    bytes,
-                    options.archiveLimits,
-                    {
-                        baseEntryCount: expanded.length,
-                        baseTotalBytes: accountedBytes
-                    }
-                )
-                for (const member of extracted) {
-                    accountedBytes += member.bytes.byteLength
-                    expandedBytes += member.bytes.byteLength
-                    ProjectLoader.#assertLimit(
-                        'maxTotalBytes',
-                        options.archiveLimits.maxTotalBytes,
-                        accountedBytes,
-                        member.name
-                    )
-                    expanded.push(member)
-                }
-            } else {
-                expanded.push({
-                    name,
-                    bytes,
-                    assets: fields.assets || [],
-                    archiveDepth: 0
-                })
-            }
+            prepared.push({ name, bytes })
         }
-        ProjectLoader.#assertLimit(
-            'maxEntries',
-            options.archiveLimits.maxEntries,
-            expanded.length
+        const originalNames = ArchiveEntryPath.unique(
+            prepared.map((entry) => entry.name)
         )
-        const names = ArchiveEntryPath.unique(
-            expanded.map((entry) => entry.name)
+        const { entries: expanded, ...expansion } = GerberProjectArchive.expand(
+            prepared,
+            options.archiveLimits,
+            accountedBytes
         )
-        for (let index = 0; index < names.length; index += 1) {
-            expanded[index].name = names[index]
-        }
-        const candidates = expanded.filter((entry) =>
-            Parser.supports({ fileName: entry.name, data: entry.bytes })
-        )
+        const candidates = expanded.filter(ProjectLoader.#isFabrication)
         if (!candidates.length) {
-            throw ProjectLoader.#error(
-                'Gerber project contains no supported fabrication entries.',
-                'ERR_FORMAT_UNSUPPORTED',
-                'unsupported'
+            throw ProjectLoader.#nothingToLoad(
+                expanded,
+                expansion.failures,
+                options.archiveLimits
             )
         }
         const candidateEntries = new Set(candidates)
@@ -524,12 +474,76 @@ export class ProjectLoader {
             companions: expanded.filter(
                 (entry) => !candidateEntries.has(entry)
             ),
-            entryNames: names,
+            entryNames: expanded.map((entry) => entry.name),
             attachedAssets,
             totalBytes,
-            expandedBytes,
-            archiveExpanded
+            ...expansion
         }
+    }
+
+    /**
+     * Returns whether one entry is a fabrication file by its name or its text.
+     * @param {Record<string, any>} entry Project entry.
+     * @returns {boolean} Whether the entry is loaded.
+     */
+    static #isFabrication(entry) {
+        const fileName = entry.name
+        return (
+            Parser.supports({ fileName, data: '' }) ||
+            Parser.supports({
+                fileName,
+                data: GerberProjectArchive.start(
+                    entry,
+                    GerberFabricationText.sampleLength
+                )
+            })
+        )
+    }
+
+    /**
+     * Explains why a project holds nothing to load. An archive that could not
+     * be read or opened is the reason before a missing file is.
+     * @param {Record<string, any>[]} entries Expanded entries.
+     * @param {ToolkitError[]} failures Reasons of unreadable archives.
+     * @param {Record<string, number>} limits Archive limits.
+     * @returns {ToolkitError} Typed failure.
+     */
+    static #nothingToLoad(entries, failures, limits) {
+        if (failures.length) {
+            const { message, ...fields } = failures[0].toJSON()
+            const diagnostics = failures.map((error) =>
+                ProjectLoader.#failure(error, error.source)
+            )
+            return new ToolkitError(message, {
+                ...fields,
+                details: { ...fields.details, diagnostics }
+            })
+        }
+        return (
+            GerberProjectArchive.closedArchive(entries, limits) ||
+            ProjectLoader.#error(
+                'Gerber project contains no supported fabrication entries.',
+                'ERR_FORMAT_UNSUPPORTED',
+                'unsupported'
+            )
+        )
+    }
+
+    /**
+     * Describes why one file of the project could not be read.
+     * @param {ToolkitError} error Typed failure.
+     * @param {string} source File name.
+     * @param {'error' | 'warning'} [severity] Diagnostic severity.
+     * @returns {Record<string, any>} Diagnostic row.
+     */
+    static #failure(error, source, severity = 'error') {
+        return ToolkitDiagnostic.create({
+            code: error.code,
+            severity,
+            message: error.message,
+            source,
+            details: { category: error.category, format: error.format }
+        })
     }
 
     /**
@@ -540,7 +554,7 @@ export class ProjectLoader {
      * @returns {Record<string, any>} Canonical project.
      */
     static #build(classified, options, sourceReference) {
-        const state = ProjectLoader.#buildState()
+        const state = ProjectLoader.#buildState(classified)
         for (const entry of classified.candidates) {
             ProjectLoader.#assertNotCancelled(options.signal)
             ProjectLoader.#parseCandidate(entry, options, state)
@@ -554,21 +568,25 @@ export class ProjectLoader {
     }
 
     /**
-     * Creates mutable state shared by sync and incremental project loading.
+     * Creates mutable state shared by sync and incremental project loading. It
+     * starts with the archives that could not be read.
+     * @param {Record<string, any>} classified Classified entries.
      * @returns {{ layers: object[], diagnostics: object[], failureCount: number, successfulCandidateCount: number }} Build state.
      */
-    static #buildState() {
+    static #buildState({ failures }) {
         return {
             layers: [],
-            diagnostics: [],
-            failureCount: 0,
+            diagnostics: failures.map((error) =>
+                ProjectLoader.#failure(error, error.source)
+            ),
+            failureCount: failures.length,
             successfulCandidateCount: 0
         }
     }
 
     /**
      * Parses one fabrication candidate with deterministic partial success.
-     * @param {{ name: string, bytes: Uint8Array }} entry Candidate entry.
+     * @param {Record<string, any>} entry Candidate entry.
      * @param {Record<string, any>} options Normalized options.
      * @param {ReturnType<ProjectLoader['#buildState']>} state Build state.
      * @returns {void}
@@ -578,25 +596,18 @@ export class ProjectLoader {
         try {
             const native = GerberParser.parseArrayBuffer(
                 entry.name,
-                entry.bytes
+                GerberProjectArchive.read(entry)
             )
             state.successfulCandidateCount += 1
             state.layers.push(...(native.pcb?.fabrication?.layers || []))
             state.diagnostics.push(...(native.diagnostics || []))
         } catch (error) {
             state.failureCount += 1
-            const normalized = ProjectLoader.#loadError(error, entry.name)
             state.diagnostics.push(
-                ToolkitDiagnostic.create({
-                    code: normalized.code,
-                    severity: 'error',
-                    message: normalized.message,
-                    source: entry.name,
-                    details: {
-                        category: normalized.category,
-                        format: normalized.format
-                    }
-                })
+                ProjectLoader.#failure(
+                    ProjectLoader.#loadError(error, entry.name),
+                    entry.name
+                )
             )
         }
     }
@@ -611,14 +622,15 @@ export class ProjectLoader {
      */
     static #finish(classified, options, sourceReference, state) {
         if (!state.successfulCandidateCount) {
-            throw ProjectLoader.#error(
-                'Gerber project could not parse any supported fabrication entries.',
-                'ERR_GERBER_PROJECT',
-                'parse',
-                '',
-                { failureCount: state.failureCount }
-            )
+            throw ProjectLoader.#nothingLoaded(state)
         }
+        // Companions come first, because the document freezes the diagnostics.
+        const companionAssets = ToolkitAsset.prepareAll(
+            classified.companions.map((entry) =>
+                ProjectLoader.#companion(entry, options.decodeAssets, state)
+            ),
+            { mode: options.decodeAssets }
+        )
         const documentName = ProjectLoader.#documentName(classified)
         const native = GerberParser.fromLayers(documentName, state.layers)
         native.diagnostics = state.diagnostics
@@ -631,14 +643,6 @@ export class ProjectLoader {
             native,
             documentName,
             documentRequest
-        )
-        const companionAssets = ToolkitAsset.prepareAll(
-            classified.companions.map((entry) => ({
-                name: entry.name,
-                data: entry.bytes,
-                kind: 'companion'
-            })),
-            { mode: options.decodeAssets }
         )
         const assets = [...classified.attachedAssets, ...companionAssets]
         const extension = ProjectLoader.#extension(classified, options)
@@ -670,6 +674,49 @@ export class ProjectLoader {
                 byteLength: classified.totalBytes
             }
         })
+    }
+
+    /**
+     * Explains why not one fabrication file opened, with a row for every file.
+     * @param {{ diagnostics: object[], failureCount: number }} state Build state.
+     * @returns {ToolkitError} Typed failure.
+     */
+    static #nothingLoaded({ diagnostics, failureCount }) {
+        const damaged = diagnostics.every(
+            (row) => row.code === 'ERR_ARCHIVE_INVALID'
+        )
+        return ProjectLoader.#error(
+            damaged
+                ? diagnostics[0].message
+                : 'Gerber project could not parse any supported fabrication entries.',
+            damaged ? 'ERR_ARCHIVE_INVALID' : 'ERR_GERBER_PROJECT',
+            damaged ? 'validation' : 'parse',
+            damaged ? diagnostics[0].source : '',
+            { failureCount, diagnostics }
+        )
+    }
+
+    /**
+     * Describes one entry that is no fabrication file. Its bytes are only
+     * unpacked when they are asked for, and a damaged one costs no layer.
+     * @param {Record<string, any>} entry Companion entry.
+     * @param {'none' | 'metadata' | 'full'} mode Decode mode.
+     * @param {{ diagnostics: object[] }} state Build state.
+     * @returns {Record<string, any>} Asset fields.
+     */
+    static #companion(entry, mode, state) {
+        const asset = { name: entry.name, kind: 'companion' }
+        if (!entry.packed) return { ...asset, data: entry.bytes }
+        const byteLength = entry.packed.member.uncompressedSize
+        if (mode !== 'full') return { ...asset, data: null, byteLength }
+        try {
+            return { ...asset, data: GerberProjectArchive.read(entry) }
+        } catch (error) {
+            state.diagnostics.push(
+                ProjectLoader.#failure(error, entry.name, 'warning')
+            )
+            return { ...asset, data: null, byteLength }
+        }
     }
 
     /**

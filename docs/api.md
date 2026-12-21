@@ -95,11 +95,29 @@ a dense array of descriptor-safe entries:
 ]
 ```
 
-A single `{ name: 'board.zip', data: zipBytes }` entry is expanded internally;
-callers do not need a ZIP adapter. Supported fabrication members become one
-canonical document, while non-fabrication companions and attached assets are
-preserved according to `decodeAssets`. `archiveLimits` configures common entry,
-expanded-byte, and compression-ratio ceilings.
+A `{ name: 'board.zip', data: zipBytes }` entry is expanded internally; callers
+do not need a ZIP adapter. Its files take its place under
+`<archive name without .zip>/<path in the archive>`. Supported fabrication
+members become one canonical document, while non-fabrication companions and
+attached assets are preserved according to `decodeAssets`. `archiveLimits`
+configures common entry, expanded-byte, and compression-ratio ceilings.
+
+- A layer that is damaged in its archive gives an `ERR_ARCHIVE_INVALID`
+  diagnostic whose `source` names it, and the other layers open. A damaged
+  companion gives a warning and keeps `data: null`.
+- An archive that cannot be read is reported under its own name and stays a
+  companion while the other entries open. When nothing opens, the load fails
+  with the code of that reason and lists every reason in
+  `details.diagnostics`.
+- An archive inside an archive stays a closed companion. An archive that holds
+  nothing but further archives fails with `ERR_ARCHIVE_LIMIT_EXCEEDED` and
+  `details.limit` `maxArchiveDepth`.
+- Where the unpacked copy of an archive lies beside it, the unpacked file is
+  used. Hidden files and folders and `__MACOSX` are left out.
+
+Files without a known suffix are fabrication files when they start with a
+Gerber or Excellon command and hold a whole one within their first 2048
+characters. `supports()` unpacks no more than that start.
 
 `ProjectLoader.tryLoad()` returns a discriminated result and
 `ProjectLoader.supports()` returns a non-throwing boolean.

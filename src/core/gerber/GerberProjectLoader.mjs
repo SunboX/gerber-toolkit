@@ -1,4 +1,5 @@
 import { unzipSync } from 'fflate'
+import { GerberFabricationText } from './GerberFabricationText.mjs'
 import { GerberParser } from './GerberParser.mjs'
 import { GerberLayerRoleResolver } from './GerberLayerRoleResolver.mjs'
 
@@ -142,8 +143,11 @@ export class GerberProjectLoader {
      * @returns {boolean}
      */
     static #looksLikeFabricationText(bytes) {
-        const sample = new TextDecoder('utf-8').decode(bytes.slice(0, 1024))
-        return /%FS|%MO|%AD|G04|M48|T\d+C[0-9.]+/iu.test(sample)
+        return GerberFabricationText.matches(
+            new TextDecoder('utf-8').decode(
+                bytes.slice(0, GerberFabricationText.sampleLength)
+            )
+        )
     }
 
     /**

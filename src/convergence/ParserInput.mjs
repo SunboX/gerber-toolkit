@@ -1,3 +1,5 @@
+import { GerberFabricationText } from '../core/gerber/GerberFabricationText.mjs'
+
 const ASSET_MODES = new Set(['none', 'metadata', 'full'])
 const EXTENSION_MODES = new Set(['none', 'metadata', 'canonical', 'full'])
 const RETAIN_SOURCE_MODES = new Set(['none', 'reference'])
@@ -108,8 +110,9 @@ export class ParserInput {
             ) {
                 return true
             }
-            const sample = ParserInput.sample(fields.data)
-            return /%FS|%MO|%AD|G04|^M48\b|T\d+C[0-9.]+/imu.test(sample)
+            return GerberFabricationText.matches(
+                ParserInput.sample(fields.data)
+            )
         } catch {
             return false
         }
@@ -261,7 +264,8 @@ export class ParserInput {
      * @returns {string} Detection sample.
      */
     static sample(data) {
-        if (typeof data === 'string') return data.slice(0, 2048)
+        const length = GerberFabricationText.sampleLength
+        if (typeof data === 'string') return data.slice(0, length)
         const range = ParserInput.#binaryRange(data)
         if (!range) {
             throw new TypeError(
@@ -271,7 +275,7 @@ export class ParserInput {
         return new TextDecoder().decode(
             ParserInput.#copyRange({
                 ...range,
-                byteLength: Math.min(range.byteLength, 2048)
+                byteLength: Math.min(range.byteLength, length)
             })
         )
     }

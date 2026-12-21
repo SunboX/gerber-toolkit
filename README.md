@@ -60,6 +60,11 @@ also prevents via-owned flashes from being exposed as host-pad mask openings
 and re-exports the shared self-adjusting computation runtime. See the
 [0.4.4 release notes](docs/release-notes-v0.4.4.md).
 
+Version 0.4.5 reads the files of a ZIP archive one by one, so that a damaged
+file is named and costs no other layer, and recognizes fabrication files
+without a known suffix by whole commands instead of single letters. See the
+[0.4.5 release notes](docs/release-notes-v0.4.5.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -74,8 +79,9 @@ interaction, and native 3D APIs remain available from
 - Preserves disjoint board outlines and cutouts, ordered dark/clear image
   composition, X2 `FilePolarity`, legacy `IPNEG`, aperture holes, macro/block
   transforms, plated/non-plated hits, and straight routed slots.
-- Loads `{ name, data }` entry arrays and expands a single ZIP entry internally
-  with bounded entry, byte, compression-ratio, and path checks.
+- Loads `{ name, data }` entry arrays and expands ZIP entries internally with
+  bounded entry, byte, compression-ratio, and path checks. A damaged file or an
+  unreadable archive is reported and does not cost the other layers.
 - Uses one common parser/project contract with progress, cancellation, workers,
   assets, source retention, typed errors, and discriminated `try*` results.
 - Uses the shared CircuitJSON context, SVG/BOM renderers, interaction indexes,
@@ -161,6 +167,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.5 release notes](docs/release-notes-v0.4.5.md)
 - [0.4.4 release notes](docs/release-notes-v0.4.4.md)
 - [0.4.3 release notes](docs/release-notes-v0.4.3.md)
 - [0.4.2 release notes](docs/release-notes-v0.4.2.md)

@@ -11,7 +11,8 @@ extensions.
 - Standard apertures, macros, aperture blocks, step-repeat, polarity,
   transforms, and attributes.
 - Drill hits and routed slots.
-- `{ name, data }` project entries and bounded ZIP expansion.
+- `{ name, data }` project entries and bounded ZIP expansion, one archive level
+  deep and without losing readable layers to a damaged file.
 - Canonical CircuitJSON projection for representable PCB geometry, physical
   mask/polarity state, and explicit X2 ownership/connectivity facts.
 - Common immutable envelopes, assets, diagnostics, errors, progress,
