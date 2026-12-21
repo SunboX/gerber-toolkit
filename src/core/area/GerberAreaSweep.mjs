@@ -1,8 +1,19 @@
 import { GerberAreaArithmetic } from './GerberAreaArithmetic.mjs'
 import { GerberAreaEdges } from './GerberAreaEdges.mjs'
+import { GerberAreaMemory } from './GerberAreaMemory.mjs'
 
 // So few edges of one point are sorted by insertion.
 const SMALL_FAN = 12
+// An edge is looked for this far from the place where it got on the line.
+const NEARBY = 24
+// So few edges on the line are moved one by one.
+const SHORT_WAY = 64
+
+// Rules for the windings of an area.
+const ENCLOSED = 0
+const COVERED = 1
+const LEFT = 2
+const SHARED = 3
 
 /**
  * Finds the border of an area. The edges have to be split before, so that they
@@ -18,6 +29,8 @@ export class GerberAreaSweep {
     x
     /** @type {Float64Array} Point Y in sweep order. */
     y
+    /** @type {number} Number of points. */
+    pointCount = 0
     /** @type {number} Number of edges. */
     count = 0
     /** @type {Int32Array} Left end of every edge. */
@@ -26,7 +39,7 @@ export class GerberAreaSweep {
     to
     /** @type {Int8Array} 1 with the area above the edge, -1 below, 0 no border. */
     border
-    /** @type {Int32Array} Next border edge below every edge, or -1. */
+    /** @type {Int32Array} A border edge around the place below every edge, or -1. */
     lower
     /** @type {Int32Array} Border edge that follows with the area on the left. */
     next
@@ -35,26 +48,78 @@ export class GerberAreaSweep {
     #clip
     #aboveSubject
     #aboveClip
+    // Number of edges that end at every point.
+    #ending
+    #isUncut
 
-    /** @param {import('./GerberAreaMesh.mjs').GerberAreaMesh} mesh Points and split edges. */
+    /** @param {import('./GerberAreaMesh.mjs').GerberAreaMesh} mesh Sorted points and split edges. The mesh must not be used any more. */
     constructor(mesh) {
+        this.pointCount = mesh.pointCount
+        this.#isUncut = mesh.isUncut
+        this.x = mesh.x
+        this.y = mesh.y
         this.#index(mesh)
-        this.border = new Int8Array(this.count)
-        this.lower = new Int32Array(this.count)
-        this.next = new Int32Array(this.count)
-        this.#aboveSubject = new Int32Array(this.count)
-        this.#aboveClip = new Int32Array(this.count)
+        mesh.dissolve()
+        this.border = GerberAreaMemory.take(Int8Array, this.count)
+        this.lower = GerberAreaMemory.take(Int32Array, this.count)
+        this.next = GerberAreaMemory.take(Int32Array, this.count)
+        this.#aboveSubject = GerberAreaMemory.take(Int32Array, this.count)
+        this.#aboveClip = GerberAreaMemory.take(Int32Array, this.count)
+    }
+
+    /**
+     * Gives all lists back. The sweep must not be used any more.
+     * @returns {void}
+     */
+    release() {
+        GerberAreaMemory.give(
+            this.x,
+            this.y,
+            this.from,
+            this.to,
+            this.border,
+            this.lower,
+            this.next,
+            this.#first,
+            this.#subject,
+            this.#clip,
+            this.#aboveSubject,
+            this.#aboveClip,
+            this.#ending
+        )
+        this.x = this.y = this.from = this.to = this.border = null
+        this.lower = this.next = null
+    }
+
+    /** @returns {number} Rule for places that the subject runs around. */
+    static get ENCLOSED() {
+        return ENCLOSED
+    }
+
+    /** @returns {number} Rule for places that the subject covers. */
+    static get COVERED() {
+        return COVERED
+    }
+
+    /** @returns {number} Rule for places that only the subject covers. */
+    static get LEFT() {
+        return LEFT
+    }
+
+    /** @returns {number} Rule for places that subject and clip cover. */
+    static get SHARED() {
+        return SHARED
     }
 
     /**
      * Marks the border of an area. The same edges can be used for one area
      * after the other.
-     * @param {(subject: number, clip: number) => boolean} holds Whether a place with these windings belongs to the area.
+     * @param {number} rule Rule that tells which windings belong to the area.
      * @returns {GerberAreaSweep} This sweep.
      */
-    mark(holds) {
-        this.border.fill(0)
-        this.#sweep(holds)
+    mark(rule) {
+        this.border.fill(0, 0, this.count)
+        this.#sweep(rule)
         return this
     }
 
@@ -63,241 +128,311 @@ export class GerberAreaSweep {
      * @returns {GerberAreaEdges} Border with a winding of one inside.
      */
     outline() {
-        const result = new GerberAreaEdges(this.count)
-        for (let edge = 0; edge < this.count; edge += 1) {
-            if (!this.border[edge]) continue
+        const { border, count, from, to, x, y } = this
+        let size = 0
+        for (let edge = 0; edge < count; edge += 1) {
+            if (border[edge]) size += 1
+        }
+        const result = new GerberAreaEdges(size)
+        for (let edge = 0; edge < count; edge += 1) {
+            if (!border[edge]) continue
             result.add(
-                this.x[this.from[edge]],
-                this.y[this.from[edge]],
-                this.x[this.to[edge]],
-                this.y[this.to[edge]],
-                this.border[edge],
+                x[from[edge]],
+                y[from[edge]],
+                x[to[edge]],
+                y[to[edge]],
+                border[edge],
                 0
             )
         }
+        if (this.#isUncut) result.settled = result.count
         return result
     }
 
     /**
-     * Numbers points and edges in sweep order and joins equal edges.
-     * @param {import('./GerberAreaMesh.mjs').GerberAreaMesh} mesh Points and split edges.
+     * Tells whether a place belongs to an area.
+     * @param {number} rule Rule of the area.
+     * @param {number} subject Subject winding.
+     * @param {number} clip Clip winding.
+     * @returns {boolean} Whether the windings follow the rule.
+     */
+    static #holds(rule, subject, clip) {
+        if (rule === ENCLOSED) return subject !== 0
+        return (
+            subject > 0 && (rule === COVERED || clip > 0 === (rule === SHARED))
+        )
+    }
+
+    /**
+     * Numbers edges in sweep order and joins equal ones.
+     * @param {import('./GerberAreaMesh.mjs').GerberAreaMesh} mesh Sorted points and split edges.
      * @returns {void}
      */
     #index(mesh) {
-        const { count, pointCount } = mesh
-        const starts = new Int32Array(count)
-        const ends = new Int32Array(count)
-        const rank = this.#rankPoints(mesh)
-        const first = new Int32Array(pointCount + 1)
-        for (let edge = 0; edge < count; edge += 1) {
-            starts[edge] = rank[mesh.from[edge]]
-            ends[edge] = rank[mesh.to[edge]]
-            first[starts[edge] + 1] += 1
+        const { count, from, pointCount, to } = mesh
+        const first = GerberAreaMemory.takeCleared(Int32Array, pointCount + 1)
+        const ending = GerberAreaMemory.takeCleared(Int32Array, pointCount)
+        for (let edge = 0; edge < count; edge += 1) first[from[edge]] += 1
+        let place = 0
+        for (let point = 0; point <= pointCount; point += 1) {
+            place += first[point]
+            first[point] = place
         }
-        for (let point = 0; point < pointCount; point += 1) {
-            first[point + 1] += first[point]
-        }
-        const next = first.slice()
-        const order = new Int32Array(count)
-        for (let edge = 0; edge < count; edge += 1) {
-            order[next[starts[edge]]++] = edge
+        const sortedFrom = GerberAreaMemory.take(Int32Array, count)
+        const sortedTo = GerberAreaMemory.take(Int32Array, count)
+        const subject = GerberAreaMemory.take(Int32Array, count)
+        const clip = GerberAreaMemory.take(Int32Array, count)
+        // Filling the lists from their ends leaves the places they begin at.
+        for (let edge = count - 1; edge >= 0; edge -= 1) {
+            const point = from[edge]
+            const target = first[point] - 1
+            first[point] = target
+            sortedTo[target] = to[edge]
+            subject[target] = mesh.subject[edge]
+            clip[target] = mesh.clip[edge]
         }
         this.#first = first
-        this.from = new Int32Array(count)
-        this.to = new Int32Array(count)
-        this.#subject = new Int32Array(count)
-        this.#clip = new Int32Array(count)
+        this.from = sortedFrom
+        this.to = sortedTo
+        this.#subject = subject
+        this.#clip = clip
+        this.#ending = ending
+        let kept = 0
         for (let point = 0; point < pointCount; point += 1) {
             const begin = first[point]
             const end = first[point + 1]
-            first[point] = this.count
-            if (end - begin > 1) {
-                this.#sortFan(order, begin, end, point, ends)
+            first[point] = kept
+            if (end - begin > 1) this.#sortFan(point, begin, end)
+            for (let edge = begin; edge < end; ) {
+                const target = sortedTo[edge]
+                let subjectSum = subject[edge]
+                let clipSum = clip[edge]
+                edge += 1
+                while (edge < end && sortedTo[edge] === target) {
+                    subjectSum += subject[edge]
+                    clipSum += clip[edge]
+                    edge += 1
+                }
+                // An edge whose windings cancel each other has no effect.
+                if (!subjectSum && !clipSum) continue
+                sortedFrom[kept] = point
+                sortedTo[kept] = target
+                subject[kept] = subjectSum
+                clip[kept] = clipSum
+                ending[target] += 1
+                kept += 1
             }
-            for (let index = begin; index < end; index += 1) {
-                const edge = order[index]
-                this.#join(
-                    point,
-                    ends[edge],
-                    mesh.subject[edge],
-                    mesh.clip[edge]
-                )
-            }
-            this.#dropLastWithoutEffect(point)
         }
-        first[pointCount] = this.count
-    }
-
-    /**
-     * Sorts the points from left to right and from bottom to top.
-     * @param {import('./GerberAreaMesh.mjs').GerberAreaMesh} mesh Points.
-     * @returns {Int32Array} Place of every point in this order.
-     */
-    #rankPoints({ pointCount: count, x, y }) {
-        const order = new Int32Array(count)
-        for (let point = 0; point < count; point += 1) order[point] = point
-        GerberAreaSweep.#sortBy(order, x)
-        for (let begin = 0; begin < count; ) {
-            let end = begin + 1
-            while (end < count && x[order[end]] === x[order[begin]]) end += 1
-            if (end - begin > 1) {
-                GerberAreaSweep.#sortBy(order.subarray(begin, end), y)
-            }
-            begin = end
-        }
-        const rank = new Int32Array(count)
-        this.x = new Float64Array(count)
-        this.y = new Float64Array(count)
-        for (let place = 0; place < count; place += 1) {
-            const point = order[place]
-            rank[point] = place
-            this.x[place] = x[point]
-            this.y[place] = y[point]
-        }
-        return rank
-    }
-
-    /**
-     * Sorts numbers of points by one coordinate. Coordinate and list position
-     * share one number as long as it stays exact, which sorts much faster than
-     * comparing pairs.
-     * @param {Int32Array} order Point numbers.
-     * @param {Float64Array} values Coordinate of every point.
-     * @returns {void}
-     */
-    static #sortBy(order, values) {
-        const count = order.length
-        let low = Infinity
-        let high = -Infinity
-        for (let index = 0; index < count; index += 1) {
-            const value = values[order[index]]
-            if (value < low) low = value
-            if (value > high) high = value
-        }
-        if ((high - low + 1) * count > Number.MAX_SAFE_INTEGER) {
-            order.sort((first, second) => values[first] - values[second])
-            return
-        }
-        const keys = new Float64Array(count)
-        for (let index = 0; index < count; index += 1) {
-            keys[index] = (values[order[index]] - low) * count + index
-        }
-        keys.sort()
-        const sorted = new Int32Array(count)
-        for (let index = 0; index < count; index += 1) {
-            sorted[index] = order[keys[index] % count]
-        }
-        order.set(sorted)
+        first[pointCount] = kept
+        this.count = kept
     }
 
     /**
      * Sorts the edges that start at one point from bottom to top.
-     * @param {Int32Array} order Edge list.
-     * @param {number} begin First list position.
-     * @param {number} end List position after the last edge.
      * @param {number} point Common start.
-     * @param {Int32Array} ends End of every edge.
+     * @param {number} begin First edge.
+     * @param {number} end Edge after the last one.
      * @returns {void}
      */
-    #sortFan(order, begin, end, point, ends) {
+    #sortFan(point, begin, end) {
+        const { to, x, y } = this
+        const subject = this.#subject
+        const clip = this.#clip
+        const startX = x[point]
+        const startY = y[point]
         const compare = (first, second) =>
             GerberAreaArithmetic.side(
-                this.x[point],
-                this.y[point],
-                this.x[ends[second]],
-                this.y[ends[second]],
-                this.x[ends[first]],
-                this.y[ends[first]]
+                startX,
+                startY,
+                x[second],
+                y[second],
+                x[first],
+                y[first]
             )
         if (end - begin > SMALL_FAN) {
-            order.subarray(begin, end).sort(compare)
+            const fan = Array.from({ length: end - begin }, (_, index) => ({
+                clip: clip[begin + index],
+                subject: subject[begin + index],
+                to: to[begin + index]
+            })).sort((first, second) => compare(first.to, second.to))
+            fan.forEach((edge, index) => {
+                to[begin + index] = edge.to
+                subject[begin + index] = edge.subject
+                clip[begin + index] = edge.clip
+            })
             return
         }
         for (let index = begin + 1; index < end; index += 1) {
-            const edge = order[index]
+            const target = to[index]
+            const subjectWinding = subject[index]
+            const clipWinding = clip[index]
             let place = index
-            while (place > begin && compare(order[place - 1], edge) > 0) {
-                order[place] = order[place - 1]
+            while (place > begin && compare(to[place - 1], target) > 0) {
+                to[place] = to[place - 1]
+                subject[place] = subject[place - 1]
+                clip[place] = clip[place - 1]
                 place -= 1
             }
-            order[place] = edge
-        }
-    }
-
-    /**
-     * Appends one sorted edge or joins it with an equal one before it.
-     * @param {number} from Left end.
-     * @param {number} to Right end.
-     * @param {number} subject Subject winding.
-     * @param {number} clip Clip winding.
-     * @returns {void}
-     */
-    #join(from, to, subject, clip) {
-        const last = this.count - 1
-        if (last >= this.#first[from] && this.to[last] === to) {
-            this.#subject[last] += subject
-            this.#clip[last] += clip
-            return
-        }
-        this.#dropLastWithoutEffect(from)
-        this.from[this.count] = from
-        this.to[this.count] = to
-        this.#subject[this.count] = subject
-        this.#clip[this.count] = clip
-        this.count += 1
-    }
-
-    /**
-     * Drops the last edge of a point when its windings cancel each other.
-     * @param {number} point Start of the edge.
-     * @returns {void}
-     */
-    #dropLastWithoutEffect(point) {
-        const last = this.count - 1
-        if (
-            last >= this.#first[point] &&
-            !this.#subject[last] &&
-            !this.#clip[last]
-        ) {
-            this.count = last
+            to[place] = target
+            subject[place] = subjectWinding
+            clip[place] = clipWinding
         }
     }
 
     /**
      * Moves the line over all points.
-     * @param {(subject: number, clip: number) => boolean} holds Area rule.
+     * @param {number} rule Rule of the area.
      * @returns {void}
      */
-    #sweep(holds) {
-        const points = this.x.length
-        const ending = new Int32Array(points)
-        for (let edge = 0; edge < this.count; edge += 1) {
-            ending[this.to[edge]] += 1
-        }
-        let line = new Int32Array(64)
+    #sweep(rule) {
+        const { border, count, lower, to } = this
+        const first = this.#first
+        const ending = this.#ending
+        const subject = this.#subject
+        const clip = this.#clip
+        const aboveSubject = this.#aboveSubject
+        const aboveClip = this.#aboveClip
+        const points = this.pointCount
+        // An edge on the line that ends at every point, and the place at which
+        // every edge got on the line.
+        const arriving = GerberAreaMemory.take(Int32Array, points)
+        const places = GerberAreaMemory.take(Int32Array, count)
+        let line = GerberAreaMemory.take(Int32Array, 1)
         let length = 0
         for (let point = 0; point < points; point += 1) {
-            const begin = this.#first[point]
-            const added = this.#first[point + 1] - begin
+            const begin = first[point]
+            const end = first[point + 1]
+            const added = end - begin
             const removed = ending[point]
             if (!added && !removed) continue
-            const place = this.#placeOnLine(line, length, point)
-            this.#raise(place ? line[place - 1] : -1, begin, added, holds)
-            this.#connect(line, place, removed, begin, added)
+            let place = 0
+            let subjectWinding = 0
+            let clipWinding = 0
+            let below = -1
+            if (removed) {
+                // What lies below the point also lies below the lowest edge
+                // that ends there.
+                const known = arriving[point]
+                place = this.#findOnLine(
+                    line,
+                    length,
+                    known,
+                    places[known],
+                    point
+                )
+                while (place && to[line[place - 1]] === point) place -= 1
+                const edge = line[place]
+                subjectWinding = aboveSubject[edge] - subject[edge]
+                clipWinding = aboveClip[edge] - clip[edge]
+                below = lower[edge]
+            } else {
+                place = this.#placeOnLine(line, length, point)
+                if (place) {
+                    const edge = line[place - 1]
+                    subjectWinding = aboveSubject[edge]
+                    clipWinding = aboveClip[edge]
+                    below = border[edge] ? edge : lower[edge]
+                }
+            }
+            let inside = GerberAreaSweep.#holds(
+                rule,
+                subjectWinding,
+                clipWinding
+            )
+            let hasBorder = false
+            for (let edge = begin; edge < end; edge += 1) {
+                subjectWinding += subject[edge]
+                clipWinding += clip[edge]
+                aboveSubject[edge] = subjectWinding
+                aboveClip[edge] = clipWinding
+                lower[edge] = below
+                const above = GerberAreaSweep.#holds(
+                    rule,
+                    subjectWinding,
+                    clipWinding
+                )
+                if (above === inside) continue
+                border[edge] = above ? 1 : -1
+                below = edge
+                inside = above
+                hasBorder = true
+            }
+            for (
+                let index = place;
+                !hasBorder && index < place + removed;
+                index += 1
+            ) {
+                if (border[line[index]]) hasBorder = true
+            }
+            if (hasBorder) this.#connect(line, place, removed, begin, end)
             const grown = length + added - removed
             if (grown > line.length) {
-                const larger = new Int32Array(grown * 2)
-                larger.set(line)
-                line = larger
+                line = GerberAreaMemory.grow(line, grown)
             }
             if (added !== removed) {
-                line.copyWithin(place + added, place + removed, length)
+                GerberAreaSweep.#moveRest(
+                    line,
+                    place + removed,
+                    length,
+                    place + added
+                )
             }
-            for (let index = 0; index < added; index += 1) {
-                line[place + index] = begin + index
+            for (let edge = begin; edge < end; edge += 1) {
+                const at = place + edge - begin
+                line[at] = edge
+                places[edge] = at
+                arriving[to[edge]] = edge
             }
             length = grown
         }
+        GerberAreaMemory.give(arriving, places, line)
+    }
+
+    /**
+     * Moves the upper edges on the line to another place.
+     * @param {Int32Array} line Edges on the line from bottom to top.
+     * @param {number} start First place to move.
+     * @param {number} end Place after the last edge.
+     * @param {number} target New first place.
+     * @returns {void}
+     */
+    static #moveRest(line, start, end, target) {
+        if (end - start > SHORT_WAY) {
+            line.copyWithin(target, start, end)
+        } else if (target < start) {
+            const way = start - target
+            for (let place = start; place < end; place += 1) {
+                line[place - way] = line[place]
+            }
+        } else {
+            const way = target - start
+            for (let place = end - 1; place >= start; place -= 1) {
+                line[place + way] = line[place]
+            }
+        }
+    }
+
+    /**
+     * Finds an edge that ends at a point on the line. Few edges come and go
+     * below an edge while it is on the line, so it mostly is where it was.
+     * @param {Int32Array} line Edges on the line from bottom to top.
+     * @param {number} length Number of edges on the line.
+     * @param {number} edge Edge.
+     * @param {number} known Place at which it got on the line.
+     * @param {number} point Point at which it ends.
+     * @returns {number} Place of this edge or of another one that ends there.
+     */
+    #findOnLine(line, length, edge, known, point) {
+        if (known < length && line[known] === edge) return known
+        for (let way = 1; way <= NEARBY; way += 1) {
+            const under = known - way
+            if (under >= 0 && under < length && line[under] === edge) {
+                return under
+            }
+            const over = known + way
+            if (over < length && line[over] === edge) return over
+        }
+        return this.#placeOnLine(line, length, point)
     }
 
     /**
@@ -309,6 +444,8 @@ export class GerberAreaSweep {
      */
     #placeOnLine(line, length, point) {
         const { x, y, from, to } = this
+        const pointX = x[point]
+        const pointY = y[point]
         let low = 0
         let high = length
         while (low < high) {
@@ -320,42 +457,13 @@ export class GerberAreaSweep {
                 y[start],
                 x[end],
                 y[end],
-                x[point],
-                y[point]
+                pointX,
+                pointY
             )
             if (side > 0) low = middle + 1
             else high = middle
         }
         return low
-    }
-
-    /**
-     * Follows the windings from the edge below a point up through the edges
-     * that start there and marks the border.
-     * @param {number} below Edge below the point, or -1.
-     * @param {number} begin First starting edge.
-     * @param {number} added Number of starting edges.
-     * @param {(subject: number, clip: number) => boolean} holds Area rule.
-     * @returns {void}
-     */
-    #raise(below, begin, added, holds) {
-        let subject = below < 0 ? 0 : this.#aboveSubject[below]
-        let clip = below < 0 ? 0 : this.#aboveClip[below]
-        let inside = holds(subject, clip)
-        let lower = -1
-        if (below >= 0) lower = this.border[below] ? below : this.lower[below]
-        for (let edge = begin; edge < begin + added; edge += 1) {
-            subject += this.#subject[edge]
-            clip += this.#clip[edge]
-            this.#aboveSubject[edge] = subject
-            this.#aboveClip[edge] = clip
-            this.lower[edge] = lower
-            const above = holds(subject, clip)
-            if (above === inside) continue
-            this.border[edge] = above ? 1 : -1
-            lower = edge
-            inside = above
-        }
     }
 
     /**
@@ -366,33 +474,32 @@ export class GerberAreaSweep {
      * @param {number} place Place of the point on the line.
      * @param {number} removed Number of edges that end at the point.
      * @param {number} begin First starting edge.
-     * @param {number} added Number of starting edges.
+     * @param {number} end Edge after the last starting one.
      * @returns {void}
      */
-    #connect(line, place, removed, begin, added) {
+    #connect(line, place, removed, begin, end) {
+        const { border, next } = this
         // Counterclockwise: starting edges upwards, then ending edges downwards.
         let previous = -1
         let waiting = -1
-        for (let edge = begin; edge < begin + added; edge += 1) {
-            const border = this.border[edge]
-            if (!border) continue
-            if (border < 0) {
+        for (let edge = begin; edge < end; edge += 1) {
+            if (!border[edge]) continue
+            if (border[edge] < 0) {
                 if (previous < 0) waiting = edge
-                else this.next[edge] = previous
+                else next[edge] = previous
             }
             previous = edge
         }
         for (let index = place + removed - 1; index >= place; index -= 1) {
             const edge = line[index]
-            const border = this.border[edge]
-            if (!border) continue
-            if (border > 0) {
+            if (!border[edge]) continue
+            if (border[edge] > 0) {
                 if (previous < 0) waiting = edge
-                else this.next[edge] = previous
+                else next[edge] = previous
             }
             previous = edge
         }
-        if (waiting >= 0) this.next[waiting] = previous
+        if (waiting >= 0) next[waiting] = previous
     }
 }
 

@@ -1,3 +1,5 @@
+import { GerberAreaMemory } from './GerberAreaMemory.mjs'
+
 const FIRST_CAPACITY = 64
 
 /**
@@ -8,14 +10,15 @@ const FIRST_CAPACITY = 64
 export class GerberAreaEdges {
     /** @param {number} [capacity] Expected number of edges. */
     constructor(capacity = FIRST_CAPACITY) {
-        const size = Math.max(1, capacity)
         this.count = 0
-        this.ax = new Float64Array(size)
-        this.ay = new Float64Array(size)
-        this.bx = new Float64Array(size)
-        this.by = new Float64Array(size)
-        this.subject = new Int32Array(size)
-        this.clip = new Int32Array(size)
+        // So many edges at the beginning meet only in common ends.
+        this.settled = 0
+        this.ax = GerberAreaMemory.take(Float64Array, capacity)
+        this.ay = GerberAreaMemory.take(Float64Array, capacity)
+        this.bx = GerberAreaMemory.take(Float64Array, capacity)
+        this.by = GerberAreaMemory.take(Float64Array, capacity)
+        this.subject = GerberAreaMemory.take(Int32Array, capacity)
+        this.clip = GerberAreaMemory.take(Int32Array, capacity)
     }
 
     /**
@@ -74,11 +77,18 @@ export class GerberAreaEdges {
      */
     #grow() {
         for (const key of ['ax', 'ay', 'bx', 'by', 'subject', 'clip']) {
-            const values = this[key]
-            const larger = new values.constructor(values.length * 2)
-            larger.set(values)
-            this[key] = larger
+            this[key] = GerberAreaMemory.grow(this[key], this.count + 1)
         }
+    }
+
+    /**
+     * Gives all lists back. The edges must not be used any more.
+     * @returns {void}
+     */
+    release() {
+        const { ax, ay, bx, by, subject, clip } = this
+        GerberAreaMemory.give(ax, ay, bx, by, subject, clip)
+        this.ax = this.ay = this.bx = this.by = this.subject = this.clip = null
     }
 }
 

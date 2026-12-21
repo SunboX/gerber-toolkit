@@ -1,6 +1,7 @@
 import { GerberAreaEdges } from './GerberAreaEdges.mjs'
 import { GerberAreaGrid } from './GerberAreaGrid.mjs'
 import { GerberAreaNoder } from './GerberAreaNoder.mjs'
+import { GerberAreaRing } from './GerberAreaRing.mjs'
 import { GerberAreaSweep } from './GerberAreaSweep.mjs'
 
 // Up to this many corners a ring is checked for crossings side by side.
@@ -16,6 +17,8 @@ const GAP = 4
  * they cross themselves, and every further polygon adds one.
  */
 export class GerberAreaDrawing {
+    // Every ring is laid out here first, most of them are not needed longer.
+    static #ring = new GerberAreaRing()
     #edges
     #waiting = []
     #waitingCorners = 0
@@ -38,10 +41,24 @@ export class GerberAreaDrawing {
      */
     add(image, clip) {
         for (const polygon of image) {
-            GerberAreaGrid.rings(polygon).forEach((ring, index) =>
-                this.#addRing(ring, index ? -1 : 1, clip)
-            )
+            let winding = 1
+            for (const points of GerberAreaGrid.polygon(polygon)) {
+                GerberAreaGrid.ring(points, GerberAreaDrawing.#ring)
+                this.#addRing(GerberAreaDrawing.#ring, winding, clip)
+                winding = -1
+            }
         }
+    }
+
+    /**
+     * Adds one area by its outline.
+     * @param {import('./GerberAreaCorners.mjs').GerberAreaCorners} corners Outline in millimeters.
+     * @param {boolean} clip Whether the area belongs to the clip instead of the subject.
+     * @returns {void}
+     */
+    addOutline(corners, clip) {
+        GerberAreaGrid.outline(corners, GerberAreaDrawing.#ring)
+        this.#addRing(GerberAreaDrawing.#ring, 1, clip)
     }
 
     /**
@@ -64,10 +81,13 @@ export class GerberAreaDrawing {
     #addRing(ring, winding, clip) {
         if (ring.size < 3) return
         const isSmall = ring.size <= SMALL_RING
-        if (ring.isConvex() || (isSmall && ring.isSimple())) {
-            ring.appendTo(this.#edges, winding * ring.direction(), clip)
+        const direction =
+            ring.convexDirection() ||
+            (isSmall && ring.isSimple() ? ring.direction() : 0)
+        if (direction) {
+            ring.appendTo(this.#edges, winding * direction, clip)
         } else if (isSmall) {
-            this.#waiting.push({ clip, ring, winding })
+            this.#waiting.push({ clip, ring: ring.copy(), winding })
             this.#waitingCorners += ring.size
             if (this.#waitingCorners > MOST_WAITING_CORNERS) {
                 this.#resolveWaiting()
@@ -88,17 +108,16 @@ export class GerberAreaDrawing {
         const drawn = new GerberAreaEdges(ring.size)
         ring.appendTo(drawn, 1, false)
         const mesh = GerberAreaNoder.split(drawn)
+        drawn.release()
         // As many edges and points as before: nothing crosses or touches.
         if (mesh.count === ring.size && mesh.pointCount === ring.size) {
+            mesh.release()
             ring.appendTo(this.#edges, winding * ring.direction(), clip)
             return
         }
-        this.#edges.append(
-            GerberAreaDrawing.#enclosed(mesh),
-            0,
-            clip ? 0 : winding,
-            clip ? winding : 0
-        )
+        const border = GerberAreaDrawing.#enclosed(mesh)
+        this.#edges.append(border, 0, clip ? 0 : winding, clip ? winding : 0)
+        border.release()
     }
 
     /**
@@ -117,6 +136,7 @@ export class GerberAreaDrawing {
             entry.end = place
         }
         const border = GerberAreaDrawing.#enclosed(GerberAreaNoder.split(drawn))
+        drawn.release()
         // The border is sorted from left to right as the rings are.
         let edge = 0
         for (const { clip, end, shift, winding } of this.#waiting) {
@@ -131,6 +151,7 @@ export class GerberAreaDrawing {
                 edge
             )
         }
+        border.release()
         this.#waiting = []
         this.#waitingCorners = 0
     }
@@ -141,9 +162,10 @@ export class GerberAreaDrawing {
      * @returns {GerberAreaEdges} Border.
      */
     static #enclosed(mesh) {
-        return new GerberAreaSweep(mesh)
-            .mark((winding) => winding !== 0)
-            .outline()
+        const sweep = new GerberAreaSweep(mesh).mark(GerberAreaSweep.ENCLOSED)
+        const border = sweep.outline()
+        sweep.release()
+        return border
     }
 }
 

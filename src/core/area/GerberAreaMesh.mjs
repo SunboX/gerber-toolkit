@@ -1,22 +1,30 @@
+import { GerberAreaMemory } from './GerberAreaMemory.mjs'
+
 /**
- * Numbered points and the edges between them. Edges only meet in common
- * points. Every edge runs to the right, a vertical one up, and holds by how
- * much the windings rise when it is crossed from below.
+ * Points and the edges between them. The points are sorted from left to right
+ * and at one X from bottom to top. Edges only meet in common points. Every
+ * edge runs to the right, a vertical one up, so it starts at the point with
+ * the smaller number. It holds by how much the windings rise when it is
+ * crossed from below.
  */
 export class GerberAreaMesh {
     /**
-     * @param {import('./GerberAreaPoints.mjs').GerberAreaPoints} points Points.
+     * @param {Float64Array} x X of the sorted points.
+     * @param {Float64Array} y Y of the sorted points.
+     * @param {number} pointCount Number of points.
      * @param {number} capacity Largest possible number of edges.
+     * @param {boolean} isUncut Whether no edge had to be split or moved.
      */
-    constructor(points, capacity) {
-        this.pointCount = points.count
-        this.x = points.x
-        this.y = points.y
+    constructor(x, y, pointCount, capacity, isUncut) {
+        this.pointCount = pointCount
+        this.isUncut = isUncut
+        this.x = x
+        this.y = y
         this.count = 0
-        this.from = new Int32Array(capacity)
-        this.to = new Int32Array(capacity)
-        this.subject = new Int32Array(capacity)
-        this.clip = new Int32Array(capacity)
+        this.from = GerberAreaMemory.take(Int32Array, capacity)
+        this.to = GerberAreaMemory.take(Int32Array, capacity)
+        this.subject = GerberAreaMemory.take(Int32Array, capacity)
+        this.clip = GerberAreaMemory.take(Int32Array, capacity)
     }
 
     /**
@@ -30,13 +38,40 @@ export class GerberAreaMesh {
     add(from, to, subject, clip) {
         if (from === to) return
         const index = this.count
-        const run = this.x[to] - this.x[from]
-        const forward = run > 0 || (run === 0 && this.y[to] > this.y[from])
-        this.from[index] = forward ? from : to
-        this.to[index] = forward ? to : from
-        this.subject[index] = forward ? subject : -subject
-        this.clip[index] = forward ? clip : -clip
-        this.count += 1
+        this.count = index + 1
+        if (from < to) {
+            this.from[index] = from
+            this.to[index] = to
+            this.subject[index] = subject
+            this.clip[index] = clip
+        } else {
+            this.from[index] = to
+            this.to[index] = from
+            this.subject[index] = -subject
+            this.clip[index] = -clip
+        }
+    }
+
+    /**
+     * Hands the points over and gives the lists of the edges back. The mesh
+     * must not be used any more.
+     * @returns {{ x: Float64Array, y: Float64Array }} Coordinates of the points.
+     */
+    dissolve() {
+        const { x, y } = this
+        GerberAreaMemory.give(this.from, this.to, this.subject, this.clip)
+        this.x = this.y = null
+        this.from = this.to = this.subject = this.clip = null
+        return { x, y }
+    }
+
+    /**
+     * Gives all lists back.
+     * @returns {void}
+     */
+    release() {
+        const { x, y } = this.dissolve()
+        GerberAreaMemory.give(x, y)
     }
 }
 

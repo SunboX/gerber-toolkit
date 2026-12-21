@@ -35,6 +35,10 @@ tests work out from the distance to the center line and not from a polygon.
 Lines and arcs of every length and direction, pens that reach over the center of
 their arc, openings, and layers of random dark and clear strokes are covered.
 
+Reuse is tested for its results, not for its speed. The same images are computed
+with fresh and with used lists, settled edges with and without that knowledge,
+and macros and layers together and alone. Each pair has to agree exactly.
+
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable
 0.1.21 baseline. It enforces both relative regression limits and absolute time
@@ -45,8 +49,8 @@ Tests use synthetic Gerber, Excellon, and ZIP payloads generated in code.
 Production fabrication packages and source-derived fixture names must not be
 committed.
 
-The published runtime is held below an 840 kB unpacked package envelope. That
+The published runtime is held below an 880 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
-94 kB of source, the browser-safe ordered polygon compositor, and the shared
+130 kB of source, the browser-safe ordered polygon compositor, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, and frozen
 development baselines remain excluded from the tarball.

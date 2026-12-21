@@ -35,10 +35,24 @@ export class GerberAreaArithmetic {
         ) {
             return distance
         }
-        return Number(
-            BigInt(bx - ax) * BigInt(py - ay) -
-                BigInt(by - ay) * BigInt(px - ax)
+        return GerberAreaArithmetic.#exactSide(
+            bx - ax,
+            by - ay,
+            px - ax,
+            py - ay
         )
+    }
+
+    /**
+     * Tells on which side of an edge a point lies, without any rounding.
+     * @param {number} runX Way of the edge to the right.
+     * @param {number} runY Way of the edge up.
+     * @param {number} x Way from the start of the edge to the point.
+     * @param {number} y Way up to the point.
+     * @returns {number} Positive on the left, negative on the right, zero on the line.
+     */
+    static #exactSide(runX, runY, x, y) {
+        return Number(BigInt(runX) * BigInt(y) - BigInt(runY) * BigInt(x))
     }
 
     /**
@@ -57,11 +71,27 @@ export class GerberAreaArithmetic {
         if (px < ax || px > bx) return false
         const falling = by < ay
         if (falling ? py < by || py > ay : py < ay || py > by) return false
-        const reach = bx - ax + (falling ? ay - by : by - ay)
-        const doubled = 2 * GerberAreaArithmetic.side(ax, ay, bx, by, px, py)
+        return GerberAreaArithmetic.isPassed(
+            bx - ax,
+            by - ay,
+            GerberAreaArithmetic.side(ax, ay, bx, by, px, py)
+        )
+    }
+
+    /**
+     * Tells whether an edge passes the square around a point in the frame of
+     * the edge.
+     * @param {number} runX Way of the edge to the right.
+     * @param {number} runY Way of the edge up.
+     * @param {number} side Side of the edge on which the point lies.
+     * @returns {boolean} Whether the edge passes the point.
+     */
+    static isPassed(runX, runY, side) {
+        const reach = runX + Math.abs(runY)
+        const doubled = 2 * side
         if (doubled < reach && doubled > -reach) return true
         // Only a falling edge can run through the lower left corner.
-        return falling && doubled === reach
+        return runY < 0 && doubled === reach
     }
 
     /**

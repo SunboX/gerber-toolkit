@@ -1,5 +1,3 @@
-import { GerberAreaRing } from './GerberAreaRing.mjs'
-
 const UNITS_PER_MILLIMETER = 1_000_000
 // Twice the difference of two coordinates still has to be a whole number.
 const COORDINATE_LIMIT = 2 ** 50
@@ -17,15 +15,53 @@ export class GerberAreaGrid {
     }
 
     /**
-     * Rounds one polygon to the grid.
-     * @param {number[][][]} polygon Outline and holes in millimeters.
-     * @returns {GerberAreaRing[]} Rings on the grid.
+     * Rounds the corners of one outline to the grid.
+     * @param {import('./GerberAreaCorners.mjs').GerberAreaCorners} corners Outline in millimeters.
+     * @param {import('./GerberAreaRing.mjs').GerberAreaRing} ring Receives the corners without repeated ones.
+     * @returns {void}
      */
-    static rings(polygon) {
+    static outline(corners, ring) {
+        const { count, x, y } = corners
+        ring.clear()
+        for (let index = 0; index < count; index += 1) {
+            ring.add(
+                GerberAreaGrid.#step(x[index]),
+                GerberAreaGrid.#step(y[index])
+            )
+        }
+        ring.close()
+    }
+
+    /**
+     * Rounds one ring of a polygon to the grid.
+     * @param {unknown} points Ring points in millimeters.
+     * @param {import('./GerberAreaRing.mjs').GerberAreaRing} ring Receives the corners without repeated ones.
+     * @returns {void}
+     */
+    static ring(points, ring) {
+        if (!Array.isArray(points) || !points.length) {
+            throw new TypeError(INVALID_GEOMETRY)
+        }
+        ring.clear()
+        for (const point of points) {
+            ring.add(
+                GerberAreaGrid.#step(point[0]),
+                GerberAreaGrid.#step(point[1])
+            )
+        }
+        ring.close()
+    }
+
+    /**
+     * Checks that a value is a polygon.
+     * @param {unknown} polygon Outline and holes in millimeters.
+     * @returns {number[][][]} The polygon.
+     */
+    static polygon(polygon) {
         if (!Array.isArray(polygon) || !polygon.length) {
             throw new TypeError(INVALID_GEOMETRY)
         }
-        return polygon.map((points) => GerberAreaGrid.#ring(points))
+        return polygon
     }
 
     /**
@@ -54,32 +90,6 @@ export class GerberAreaGrid {
                   top: GerberAreaGrid.#step(top)
               }
             : null
-    }
-
-    /**
-     * Rounds one ring to the grid and drops repeated points.
-     * @param {unknown} points Ring points in millimeters.
-     * @returns {GerberAreaRing} Ring on the grid.
-     */
-    static #ring(points) {
-        if (!Array.isArray(points) || !points.length) {
-            throw new TypeError(INVALID_GEOMETRY)
-        }
-        const x = []
-        const y = []
-        for (const point of points) {
-            const pointX = GerberAreaGrid.#step(point[0])
-            const pointY = GerberAreaGrid.#step(point[1])
-            const last = x.length - 1
-            if (last >= 0 && x[last] === pointX && y[last] === pointY) continue
-            x.push(pointX)
-            y.push(pointY)
-        }
-        while (x.length > 1 && x[0] === x.at(-1) && y[0] === y.at(-1)) {
-            x.pop()
-            y.pop()
-        }
-        return new GerberAreaRing(x, y)
     }
 
     /**

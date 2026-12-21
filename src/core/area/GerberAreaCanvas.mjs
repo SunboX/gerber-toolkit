@@ -20,14 +20,38 @@ export class GerberAreaCanvas {
      * @returns {void}
      */
     expose(image, clear) {
-        // There is nothing to erase on an empty canvas.
-        if (clear && this.#drawing.isEmpty) return
-        if (!clear && this.#hasClear) {
-            this.#drawing = new GerberAreaDrawing(this.#develop().outline())
-            this.#hasClear = false
-        }
+        if (!this.#prepare(clear)) return
         this.#drawing.add(image, clear)
-        if (clear) this.#hasClear = true
+        this.#hasClear = clear
+    }
+
+    /**
+     * Exposes one area by its outline.
+     * @param {import('./GerberAreaCorners.mjs').GerberAreaCorners} corners Outline in millimeters.
+     * @param {boolean} clear Whether the area is erased instead of drawn.
+     * @returns {void}
+     */
+    exposeOutline(corners, clear) {
+        if (!this.#prepare(clear)) return
+        this.#drawing.addOutline(corners, clear)
+        this.#hasClear = clear
+    }
+
+    /**
+     * Prepares the drawing for the next exposure. A dark one after a clear one
+     * needs to know what the clear one has left.
+     * @param {boolean} clear Whether the next exposure erases.
+     * @returns {boolean} Whether the exposure has an effect. There is nothing to erase on an empty canvas.
+     */
+    #prepare(clear) {
+        if (clear) return !this.#drawing.isEmpty
+        if (this.#hasClear) {
+            const sweep = this.#develop()
+            this.#drawing.edges().release()
+            this.#drawing = new GerberAreaDrawing(sweep.outline())
+            sweep.release()
+        }
+        return true
     }
 
     /**
@@ -35,7 +59,10 @@ export class GerberAreaCanvas {
      * @returns {number[][][][]} Polygons in millimeters.
      */
     image() {
-        return GerberAreaRings.polygons(this.#develop(), GerberAreaGrid.units)
+        const sweep = this.#develop()
+        const image = GerberAreaRings.polygons(sweep, GerberAreaGrid.units)
+        sweep.release()
+        return image
     }
 
     /**
@@ -45,7 +72,7 @@ export class GerberAreaCanvas {
     #develop() {
         return new GerberAreaSweep(
             GerberAreaNoder.split(this.#drawing.edges())
-        ).mark((dark, clear) => dark > 0 && clear <= 0)
+        ).mark(GerberAreaSweep.LEFT)
     }
 }
 

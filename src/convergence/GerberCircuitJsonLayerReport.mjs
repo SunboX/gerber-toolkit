@@ -14,6 +14,11 @@ export class GerberCircuitJsonLayerReport {
         this.#source = String(layer?.fileName || '')
     }
 
+    /** @returns {number} Number of areas that could not be computed so far. */
+    get missingAreas() {
+        return this.#missingAreas
+    }
+
     /**
      * Computes one area of the layer.
      * @template T

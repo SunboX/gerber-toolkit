@@ -1,10 +1,13 @@
+import { GerberAreaMemory } from '../core/area/GerberAreaMemory.mjs'
 import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
 import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
 import { GerberCircuitJsonArtworkImageProjector } from './GerberCircuitJsonArtworkImageProjector.mjs'
 import { GerberCircuitJsonArtworkProjector } from './GerberCircuitJsonArtworkProjector.mjs'
 import { GerberCircuitJsonCopperImageProjector } from './GerberCircuitJsonCopperImageProjector.mjs'
+import { GerberCircuitJsonLayerImages } from './GerberCircuitJsonLayerImages.mjs'
 import { GerberCircuitJsonLayerReport } from './GerberCircuitJsonLayerReport.mjs'
 import { GerberCircuitJsonLayerSemantics } from './GerberCircuitJsonLayerSemantics.mjs'
+import { GerberCircuitJsonMacroImages } from './GerberCircuitJsonMacroImages.mjs'
 import { GerberCircuitJsonOutlineProjector } from './GerberCircuitJsonOutlineProjector.mjs'
 import { GerberCircuitJsonOwnershipIndex } from './GerberCircuitJsonOwnershipIndex.mjs'
 import { GerberCircuitJsonPhysicalImage } from './GerberCircuitJsonPhysicalImage.mjs'
@@ -18,6 +21,21 @@ export class GerberCircuitJsonProjector {
      * @returns {Record<string, any>[]} Canonical CircuitJSON elements.
      */
     static project(document) {
+        try {
+            return GerberCircuitJsonMacroImages.during(() =>
+                GerberCircuitJsonProjector.#project(document)
+            )
+        } finally {
+            GerberAreaMemory.clear()
+        }
+    }
+
+    /**
+     * Projects one native document with all of its layers.
+     * @param {Record<string, any>} document Native document.
+     * @returns {Record<string, any>[]} Canonical CircuitJSON elements.
+     */
+    static #project(document) {
         const layers = Array.isArray(document?.pcb?.fabrication?.layers)
             ? document.pcb.fabrication.layers
             : []
@@ -52,7 +70,7 @@ export class GerberCircuitJsonProjector {
                     'Negative file or image polarity used aggregate fabrication bounds because no closed board profile was available.'
             })
         }
-        const images = new Map()
+        const images = new GerberCircuitJsonLayerImages(layers)
         const masks = GerberCircuitJsonProjector.#maskImages(
             layers,
             domain,
@@ -95,7 +113,7 @@ export class GerberCircuitJsonProjector {
      * @param {Record<string, any>[]} layers Native layers.
      * @param {ReturnType<typeof GerberCircuitJsonPhysicalImage.domain>} domain Finite board domain.
      * @param {GerberCircuitJsonLayerReport[]} reports Report of every layer.
-     * @param {Map<Record<string, any>, number[][][][]>} images Receives the composed file images.
+     * @param {GerberCircuitJsonLayerImages} images Composed file images.
      * @returns {Map<string, number[][][][]>} Openings by side.
      */
     static #maskImages(layers, domain, reports, images) {
@@ -107,11 +125,8 @@ export class GerberCircuitJsonProjector {
             const report = reports[index]
             const known = masks.get(circuitLayer)
             const openings = report.layer(() => {
-                const image = GerberCircuitJsonCopperImageProjector.compose(
-                    layer.primitives || [],
-                    report
-                )
-                images.set(layer, image)
+                // The layer itself is shown with the same image later on.
+                const image = images.get(layer, report, true)
                 const own = GerberCircuitJsonPhysicalImage.maskOpenings(
                     GerberCircuitJsonPhysicalImage.generatedImage(
                         image,
@@ -267,7 +282,7 @@ export class GerberCircuitJsonProjector {
      * @param {Record<string, any>} context Layer context.
      * @returns {{ geometry: number[][][][], isPhysical: boolean } | null} Image, or null when separate primitives are sufficient.
      */
-    static #copperImage(layer, { domain, report }) {
+    static #copperImage(layer, { domain, images, report }) {
         const primitives = GerberCircuitJsonProjector.#primitives(layer)
         const filePolarity = GerberCircuitJsonPhysicalImage.filePolarity(layer)
         const isReversed = layer?.imagePolarity === 'negative'
@@ -286,10 +301,7 @@ export class GerberCircuitJsonProjector {
                 )
             if (isWithin) return null
         }
-        const composed = GerberCircuitJsonCopperImageProjector.compose(
-            primitives,
-            report
-        )
+        const composed = images.get(layer, report)
         if (!filePolarity && !isReversed) {
             return { geometry: composed, isPhysical: false }
         }
@@ -360,10 +372,7 @@ export class GerberCircuitJsonProjector {
                 )
             )
         }
-        const composed =
-            images.get(layer) ??
-            GerberCircuitJsonCopperImageProjector.compose(primitives, report)
-        images.delete(layer)
+        const composed = images.get(layer, report)
         const image = isPhysical
             ? GerberCircuitJsonPhysicalImage.material(
                   GerberCircuitJsonPhysicalImage.generatedImage(
@@ -393,188 +402,6 @@ export class GerberCircuitJsonProjector {
     /** @param {Record<string, any>} layer Native layer. @returns {Record<string, any>[]} Its primitives. */
     static #primitives(layer) {
         return Array.isArray(layer?.primitives) ? layer.primitives : []
-    }
-
-    /**
-     * Converts clear Gerber artwork to a closed polygon suitable for a BREP
-     * inner ring. Unsupported geometry returns an empty path.
-     * @param {Record<string, any>} primitive Native clear primitive.
-     * @returns {{ x: number, y: number }[]} Polygon vertices.
-     */
-    static #clearPolygon(primitive) {
-        if (primitive?.type === 'region') {
-            return GerberCircuitJsonProjector.#points(primitive.points)
-        }
-        if (primitive?.type === 'line' || primitive?.type === 'arc') {
-            const points =
-                primitive.type === 'arc'
-                    ? GerberCircuitJsonArcSampler.points(primitive)
-                    : [
-                          { x: primitive.x1, y: primitive.y1 },
-                          { x: primitive.x2, y: primitive.y2 }
-                      ]
-            return GerberCircuitJsonProjector.#strokePolygon(
-                points,
-                GerberCircuitJsonProjector.#positive(primitive.width)
-            )
-        }
-        if (primitive?.type !== 'flash') return []
-        const x = GerberCircuitJsonProjector.#number(primitive.x)
-        const y = GerberCircuitJsonProjector.#number(primitive.y)
-        const rotation = GerberCircuitJsonProjector.#number(
-            primitive.rotation ?? primitive.transform?.rotation
-        )
-        if (primitive.shape === 'circle') {
-            const radius =
-                GerberCircuitJsonProjector.#positive(primitive.diameter) / 2
-            return GerberCircuitJsonProjector.#ellipse(
-                x,
-                y,
-                radius,
-                radius,
-                rotation
-            )
-        }
-        if (primitive.shape === 'rect') {
-            return GerberCircuitJsonProjector.#rectangle(
-                x,
-                y,
-                GerberCircuitJsonProjector.#positive(primitive.width),
-                GerberCircuitJsonProjector.#positive(primitive.height),
-                rotation
-            )
-        }
-        if (primitive.shape === 'obround') {
-            return GerberCircuitJsonProjector.#ellipse(
-                x,
-                y,
-                GerberCircuitJsonProjector.#positive(primitive.width) / 2,
-                GerberCircuitJsonProjector.#positive(primitive.height) / 2,
-                rotation
-            )
-        }
-        return []
-    }
-
-    /**
-     * Expands a centerline into a deterministic polygonal stroke envelope.
-     * @param {{ x: number, y: number }[]} points Centerline points.
-     * @param {number} width Stroke width.
-     * @returns {{ x: number, y: number }[]} Stroke polygon.
-     */
-    static #strokePolygon(points, width) {
-        if (points.length < 2) return []
-        const left = []
-        const right = []
-        for (let index = 0; index < points.length; index += 1) {
-            const previous = points[Math.max(0, index - 1)]
-            const next = points[Math.min(points.length - 1, index + 1)]
-            const length = Math.hypot(next.x - previous.x, next.y - previous.y)
-            if (!length) continue
-            const nx = (-(next.y - previous.y) / length) * (width / 2)
-            const ny = ((next.x - previous.x) / length) * (width / 2)
-            left.push({ x: points[index].x + nx, y: points[index].y + ny })
-            right.push({ x: points[index].x - nx, y: points[index].y - ny })
-        }
-        return [...left, ...right.reverse()]
-    }
-
-    /**
-     * Samples a rotated ellipse.
-     * @param {number} x Center X.
-     * @param {number} y Center Y.
-     * @param {number} radiusX X radius.
-     * @param {number} radiusY Y radius.
-     * @param {number} rotation Rotation in degrees.
-     * @returns {{ x: number, y: number }[]} Ellipse vertices.
-     */
-    static #ellipse(x, y, radiusX, radiusY, rotation) {
-        const radians = (rotation * Math.PI) / 180
-        const cosRotation = Math.cos(radians)
-        const sinRotation = Math.sin(radians)
-        return Array.from({ length: 32 }, (_, index) => {
-            const angle = (index / 32) * Math.PI * 2
-            const localX = Math.cos(angle) * radiusX
-            const localY = Math.sin(angle) * radiusY
-            return {
-                x: x + localX * cosRotation - localY * sinRotation,
-                y: y + localX * sinRotation + localY * cosRotation
-            }
-        })
-    }
-
-    /**
-     * Builds rotated rectangle vertices.
-     * @param {number} x Center X.
-     * @param {number} y Center Y.
-     * @param {number} width Width.
-     * @param {number} height Height.
-     * @param {number} rotation Rotation in degrees.
-     * @returns {{ x: number, y: number }[]} Rectangle vertices.
-     */
-    static #rectangle(x, y, width, height, rotation) {
-        const radians = (rotation * Math.PI) / 180
-        const cosRotation = Math.cos(radians)
-        const sinRotation = Math.sin(radians)
-        return [
-            [-width / 2, -height / 2],
-            [width / 2, -height / 2],
-            [width / 2, height / 2],
-            [-width / 2, height / 2]
-        ].map(([localX, localY]) => ({
-            x: x + localX * cosRotation - localY * sinRotation,
-            y: y + localX * sinRotation + localY * cosRotation
-        }))
-    }
-
-    /**
-     * Tests whether every hole vertex lies inside or on an outer polygon.
-     * @param {{ x: number, y: number }[]} outer Outer ring.
-     * @param {{ x: number, y: number }[]} inner Candidate inner ring.
-     * @returns {boolean} Whether the candidate is a valid contained hole.
-     */
-    static #polygonContains(outer, inner) {
-        return (
-            inner.length >= 3 &&
-            inner.every((point) =>
-                GerberCircuitJsonProjector.#pointInPolygon(outer, point)
-            )
-        )
-    }
-
-    /**
-     * Tests point containment, treating the authored boundary as contained.
-     * @param {{ x: number, y: number }[]} polygon Polygon.
-     * @param {{ x: number, y: number }} point Candidate point.
-     * @returns {boolean} Containment result.
-     */
-    static #pointInPolygon(polygon, point) {
-        let inside = false
-        for (
-            let current = 0, previous = polygon.length - 1;
-            current < polygon.length;
-            previous = current, current += 1
-        ) {
-            const start = polygon[previous]
-            const end = polygon[current]
-            const cross =
-                (point.y - start.y) * (end.x - start.x) -
-                (point.x - start.x) * (end.y - start.y)
-            const dot =
-                (point.x - start.x) * (point.x - end.x) +
-                (point.y - start.y) * (point.y - end.y)
-            if (Math.abs(cross) <= 1e-9 && dot <= 1e-12) return true
-            if (
-                start.y > point.y !== end.y > point.y &&
-                point.x <
-                    ((end.x - start.x) * (point.y - start.y)) /
-                        (end.y - start.y) +
-                        start.x
-            ) {
-                inside = !inside
-            }
-        }
-        return inside
     }
 
     /**
@@ -706,44 +533,6 @@ export class GerberCircuitJsonProjector {
     }
 
     /**
-     * Projects component-free documentation into generic PCB notes.
-     * @param {Record<string, any>} primitive Native primitive.
-     * @param {'top' | 'bottom'} layer Circuit layer.
-     * @param {string} id Stable suffix.
-     * @returns {Record<string, any> | null} Note row.
-     */
-    static #note(primitive, layer, id) {
-        if (primitive?.type === 'line') {
-            return {
-                type: 'pcb_note_line',
-                pcb_note_line_id: `gerber_note_${id}`,
-                x1: GerberCircuitJsonProjector.#number(primitive.x1),
-                y1: GerberCircuitJsonProjector.#number(primitive.y1),
-                x2: GerberCircuitJsonProjector.#number(primitive.x2),
-                y2: GerberCircuitJsonProjector.#number(primitive.y2),
-                stroke_width: GerberCircuitJsonProjector.#positive(
-                    primitive.width
-                ),
-                layer
-            }
-        }
-        if (primitive?.type === 'arc') {
-            return {
-                type: 'pcb_note_path',
-                pcb_note_path_id: `gerber_note_${id}`,
-                route: GerberCircuitJsonProjector.#route(primitive, layer).map(
-                    ({ x, y }) => ({ x, y })
-                ),
-                stroke_width: GerberCircuitJsonProjector.#positive(
-                    primitive.width
-                ),
-                layer
-            }
-        }
-        return null
-    }
-
-    /**
      * Builds a trace route, approximating native arcs at bounded resolution.
      * @param {Record<string, any>} primitive Native stroke.
      * @param {'top' | 'bottom'} layer Circuit layer.
@@ -835,31 +624,6 @@ export class GerberCircuitJsonProjector {
             hole_diameter: diameter,
             layer: 'board'
         }
-    }
-
-    /**
-     * Builds a minimal source-shaped polygon around one plated slot.
-     * @param {number} x1 Slot start X.
-     * @param {number} y1 Slot start Y.
-     * @param {number} x2 Slot end X.
-     * @param {number} y2 Slot end Y.
-     * @param {number} diameter Slot diameter.
-     * @returns {{ x: number, y: number }[]} Polygon pad outline.
-     */
-    static #slotOutline(x1, y1, x2, y2, diameter) {
-        const length = Math.hypot(x2 - x1, y2 - y1)
-        const ux = length > 0 ? (x2 - x1) / length : 1
-        const uy = length > 0 ? (y2 - y1) / length : 0
-        const nx = (-uy * diameter) / 2
-        const ny = (ux * diameter) / 2
-        const ex = (ux * diameter) / 2
-        const ey = (uy * diameter) / 2
-        return [
-            { x: x1 - ex + nx, y: y1 - ey + ny },
-            { x: x2 + ex + nx, y: y2 + ey + ny },
-            { x: x2 + ex - nx, y: y2 + ey - ny },
-            { x: x1 - ex - nx, y: y1 - ey - ny }
-        ]
     }
 
     /** @param {unknown} value Points. @returns {object[]} Finite points. */

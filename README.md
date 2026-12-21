@@ -76,6 +76,9 @@ area. Up to 0.4.6 the ends were cut into the stroke instead of added to it, so
 copper, legend, and mask openings came out too short. See the
 [0.4.7 release notes](docs/release-notes-v0.4.7.md).
 
+Version 0.4.8 computes the areas of a layer in less than half of the time, with
+the same results. See the [0.4.8 release notes](docs/release-notes-v0.4.8.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -107,6 +110,8 @@ interaction, and native 3D APIs remain available from
   native renderer does.
 - Computes areas on a fixed grid with exact decisions. An area or layer that
   cannot be computed is reported and does not cost the others.
+- Computes a macro once for all of its flashes, and equal layers of an archive
+  once for all of them.
 - Runs locally; parsing does not send source data over the network.
 
 ## Install
@@ -182,6 +187,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.8 release notes](docs/release-notes-v0.4.8.md)
 - [0.4.7 release notes](docs/release-notes-v0.4.7.md)
 - [0.4.6 release notes](docs/release-notes-v0.4.6.md)
 - [0.4.5 release notes](docs/release-notes-v0.4.5.md)
@@ -197,6 +203,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [Library scope](spec/library-scope.md)
 - [Robust layer areas](spec/robust-layer-areas.md)
 - [Round stroke ends](spec/round-stroke-ends.md)
+- [Faster layer areas](spec/faster-layer-areas.md)
 
 ## Development
 

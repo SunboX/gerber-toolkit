@@ -135,6 +135,14 @@ export class GerberAreaFrame {
     }
 
     /**
+     * Gives its lists back. The frame must not be used any more.
+     * @returns {void}
+     */
+    release() {
+        this.#inner.release()
+    }
+
+    /**
      * Tells for a box without a border inside whether the area covers it.
      * @returns {boolean} Whether the box is covered.
      */

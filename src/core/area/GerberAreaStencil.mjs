@@ -30,11 +30,11 @@ export class GerberAreaStencil {
     constructor(openings) {
         const drawing = new GerberAreaDrawing()
         drawing.add(openings, false)
-        const border = new GerberAreaSweep(
-            GerberAreaNoder.split(drawing.edges())
-        )
-            .mark((opening) => opening > 0)
-            .outline()
+        const edges = drawing.edges()
+        const sweep = new GerberAreaSweep(GerberAreaNoder.split(edges))
+        edges.release()
+        const border = sweep.mark(GerberAreaSweep.COVERED).outline()
+        sweep.release()
         if (!border.count) return
         const bounds = GerberAreaStencil.#bounds(border)
         this.#root = GerberAreaStencil.#divide(border, bounds, 0)
@@ -57,7 +57,9 @@ export class GerberAreaStencil {
         )
         GerberAreaStencil.#collect(this.#root, frame)
         if (frame.isUniform) {
-            return frame.coversAll()
+            const isCovered = frame.coversAll()
+            frame.release()
+            return isCovered
                 ? { inside: image, outside: [] }
                 : { inside: [], outside: image }
         }
@@ -65,12 +67,15 @@ export class GerberAreaStencil {
         drawing.add(image, false)
         const edges = drawing.edges()
         frame.appendTo(edges, true)
+        frame.release()
         const sweep = new GerberAreaSweep(GerberAreaNoder.split(edges))
+        edges.release()
         const { units } = GerberAreaGrid
-        sweep.mark((drawn, opening) => drawn > 0 && opening > 0)
+        sweep.mark(GerberAreaSweep.SHARED)
         const inside = GerberAreaRings.polygons(sweep, units)
-        sweep.mark((drawn, opening) => drawn > 0 && opening <= 0)
+        sweep.mark(GerberAreaSweep.LEFT)
         const outside = GerberAreaRings.polygons(sweep, units)
+        sweep.release()
         return { inside, outside }
     }
 
@@ -121,6 +126,7 @@ export class GerberAreaStencil {
             const reduced = new GerberAreaEdges()
             frame.take(border)
             frame.appendTo(reduced, false)
+            frame.release()
             return reduced
         })
         if (borders[0].count + borders[1].count > border.count * WORTHWHILE) {

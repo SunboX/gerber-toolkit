@@ -15,11 +15,7 @@ export class GerberAreaOperation {
      * @returns {number[][][][]} Everything any image covers.
      */
     static union(images) {
-        return GerberAreaOperation.#combine(
-            images,
-            [],
-            GerberAreaOperation.#isCovered
-        )
+        return GerberAreaOperation.#combine(images, [], GerberAreaSweep.COVERED)
     }
 
     /**
@@ -32,7 +28,7 @@ export class GerberAreaOperation {
         return GerberAreaOperation.#combine(
             [image],
             [cut],
-            GerberAreaOperation.#isLeft
+            GerberAreaSweep.LEFT
         )
     }
 
@@ -46,42 +42,30 @@ export class GerberAreaOperation {
         return GerberAreaOperation.#combine(
             [image],
             [other],
-            GerberAreaOperation.#isShared
+            GerberAreaSweep.SHARED
         )
-    }
-
-    /** @param {number} subject Subject winding. @returns {boolean} Whether the subject covers the place. */
-    static #isCovered(subject) {
-        return subject > 0
-    }
-
-    /** @param {number} subject Subject winding. @param {number} clip Clip winding. @returns {boolean} Whether only the subject covers the place. */
-    static #isLeft(subject, clip) {
-        return subject > 0 && clip <= 0
-    }
-
-    /** @param {number} subject Subject winding. @param {number} clip Clip winding. @returns {boolean} Whether both cover the place. */
-    static #isShared(subject, clip) {
-        return subject > 0 && clip > 0
     }
 
     /**
      * Computes one area from subject and clip images.
      * @param {number[][][][][]} subjects Subject images.
      * @param {number[][][][][]} clips Clip images.
-     * @param {(subject: number, clip: number) => boolean} holds Area rule.
+     * @param {number} rule Rule of the area.
      * @returns {number[][][][]} Image of the area.
      */
-    static #combine(subjects, clips, holds) {
+    static #combine(subjects, clips, rule) {
         const drawing = new GerberAreaDrawing()
         for (const image of subjects) drawing.add(image, false)
         for (const image of clips) drawing.add(image, true)
-        return GerberAreaRings.polygons(
-            new GerberAreaSweep(GerberAreaNoder.split(drawing.edges())).mark(
-                holds
-            ),
+        const edges = drawing.edges()
+        const sweep = new GerberAreaSweep(GerberAreaNoder.split(edges))
+        edges.release()
+        const image = GerberAreaRings.polygons(
+            sweep.mark(rule),
             GerberAreaGrid.units
         )
+        sweep.release()
+        return image
     }
 }
 

@@ -1,115 +1,121 @@
 import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
 
 const HALF_CIRCLE_SEGMENTS = 16
+// Most strokes run in few directions, so as many half circles are kept.
+const MOST_DIRECTIONS = 256
 
-/** Builds the outlines of strokes that are drawn with a round pen. */
+/** Writes the outlines of strokes that are drawn with a round pen. */
 export class GerberCircuitJsonRoundStroke {
+    static #directions = new Map()
+    static #latest = new Float64Array((HALF_CIRCLE_SEGMENTS + 1) * 2)
+
     /**
-     * Builds the outline of a straight stroke: one half circle around each end.
+     * Writes the outline of a straight stroke: one half circle around each end.
      * A stroke without a length is the dot of the pen.
+     * @param {import('../core/area/GerberAreaCorners.mjs').GerberAreaCorners} corners Receives the outline.
      * @param {{ x: number, y: number }} start Start of the center line.
      * @param {{ x: number, y: number }} end End of the center line.
      * @param {number} width Pen diameter.
-     * @returns {{ x: number, y: number }[]} Outline points.
+     * @returns {void}
      */
-    static line(start, end, width) {
+    static line(corners, start, end, width) {
         const radius = width / 2
-        const from = { x: Number(start.x), y: Number(start.y) }
-        const to = { x: Number(end.x), y: Number(end.y) }
-        const right = Math.atan2(to.y - from.y, to.x - from.x) - Math.PI / 2
-        return [
-            ...GerberCircuitJsonRoundStroke.#halfCircle(to, radius, right, 1),
-            ...GerberCircuitJsonRoundStroke.#halfCircle(
-                from,
-                radius,
-                right + Math.PI,
-                1
-            )
-        ]
+        const fromX = Number(start.x)
+        const fromY = Number(start.y)
+        const toX = Number(end.x)
+        const toY = Number(end.y)
+        const right = Math.atan2(toY - fromY, toX - fromX) - Math.PI / 2
+        const halfCircle = GerberCircuitJsonRoundStroke.#halfCircle
+        halfCircle(corners, toX, toY, radius, right, 1)
+        halfCircle(corners, fromX, fromY, radius, right + Math.PI, 1)
     }
 
     /**
-     * Builds the outline of an arc stroke: its outer side, a half circle around
+     * Writes the outline of an arc stroke: its outer side, a half circle around
      * the end, its inner side, and a half circle around the start.
+     * @param {import('../core/area/GerberAreaCorners.mjs').GerberAreaCorners} corners Receives the outline.
      * @param {Record<string, any>} arc Native arc.
      * @param {number} width Pen diameter.
-     * @returns {{ x: number, y: number }[]} Outline points.
+     * @returns {void}
      */
-    static arc(arc, width) {
+    static arc(corners, arc, width) {
         const points = GerberCircuitJsonArcSampler.points(arc)
         const start = points[0]
         const end = points.at(-1)
-        const center = {
-            x: start.x + (Number(arc.i) || 0),
-            y: start.y + (Number(arc.j) || 0)
-        }
-        if (center.x === start.x && center.y === start.y) {
-            return GerberCircuitJsonRoundStroke.line(start, end, width)
+        const centerX = start.x + (Number(arc.i) || 0)
+        const centerY = start.y + (Number(arc.j) || 0)
+        if (centerX === start.x && centerY === start.y) {
+            GerberCircuitJsonRoundStroke.line(corners, start, end, width)
+            return
         }
         const radius = width / 2
         const turn = arc.clockwise ? -1 : 1
         const rays = points.map((point) => ({
-            angle: Math.atan2(point.y - center.y, point.x - center.x),
-            distance: Math.hypot(point.x - center.x, point.y - center.y)
+            angle: Math.atan2(point.y - centerY, point.x - centerX),
+            distance: Math.hypot(point.x - centerX, point.y - centerY)
         }))
         // A pen that reaches over the center covers all of the inner side. Its
         // border would turn around there and cancel covered places.
-        const side = (offset) =>
-            rays.map(({ angle, distance }) =>
-                GerberCircuitJsonRoundStroke.#place(
-                    center,
-                    Math.max(distance + offset, 0),
-                    angle
-                )
+        const add = ({ angle, distance }, offset) => {
+            const reach = Math.max(distance + offset, 0)
+            corners.add(
+                centerX + Math.cos(angle) * reach,
+                centerY + Math.sin(angle) * reach
             )
-        return [
-            ...side(radius),
-            ...GerberCircuitJsonRoundStroke.#halfCircle(
-                end,
-                radius,
-                rays.at(-1).angle,
-                turn
-            ),
-            ...side(-radius).reverse(),
-            ...GerberCircuitJsonRoundStroke.#halfCircle(
-                start,
-                radius,
-                rays[0].angle + Math.PI,
-                turn
-            )
-        ]
-    }
-
-    /**
-     * Samples a half circle including both of its ends.
-     * @param {{ x: number, y: number }} center Center.
-     * @param {number} radius Radius.
-     * @param {number} from Angle of the first point in radians.
-     * @param {1 | -1} turn Counterclockwise or clockwise.
-     * @returns {{ x: number, y: number }[]} Points.
-     */
-    static #halfCircle(center, radius, from, turn) {
-        return Array.from({ length: HALF_CIRCLE_SEGMENTS + 1 }, (_, index) =>
-            GerberCircuitJsonRoundStroke.#place(
-                center,
-                radius,
-                from + (turn * Math.PI * index) / HALF_CIRCLE_SEGMENTS
-            )
+        }
+        const halfCircle = GerberCircuitJsonRoundStroke.#halfCircle
+        for (const ray of rays) add(ray, radius)
+        halfCircle(corners, end.x, end.y, radius, rays.at(-1).angle, turn)
+        for (const ray of rays.toReversed()) add(ray, -radius)
+        halfCircle(
+            corners,
+            start.x,
+            start.y,
+            radius,
+            rays[0].angle + Math.PI,
+            turn
         )
     }
 
     /**
-     * Returns the place in one direction from a center.
-     * @param {{ x: number, y: number }} center Center.
-     * @param {number} distance Distance.
-     * @param {number} angle Direction in radians.
-     * @returns {{ x: number, y: number }} Place.
+     * Writes a half circle including both of its ends.
+     * @param {import('../core/area/GerberAreaCorners.mjs').GerberAreaCorners} corners Receives the points.
+     * @param {number} x Center X.
+     * @param {number} y Center Y.
+     * @param {number} radius Radius.
+     * @param {number} from Angle of the first point in radians.
+     * @param {1 | -1} turn Counterclockwise or clockwise.
+     * @returns {void}
      */
-    static #place(center, distance, angle) {
-        return {
-            x: center.x + Math.cos(angle) * distance,
-            y: center.y + Math.sin(angle) * distance
+    static #halfCircle(corners, x, y, radius, from, turn) {
+        corners.addAround(
+            x,
+            y,
+            radius,
+            GerberCircuitJsonRoundStroke.#directionsOf(from, turn)
+        )
+    }
+
+    /**
+     * Returns the directions to the points of a half circle.
+     * @param {number} from Angle of the first point in radians.
+     * @param {1 | -1} turn Counterclockwise or clockwise.
+     * @returns {Float64Array} Cosine and sine of every angle, valid until the next call.
+     */
+    static #directionsOf(from, turn) {
+        const known = GerberCircuitJsonRoundStroke.#directions
+        const kept = turn > 0 ? known.get(from) : undefined
+        if (kept) return kept
+        const directions = GerberCircuitJsonRoundStroke.#latest
+        for (let index = 0; index <= HALF_CIRCLE_SEGMENTS; index += 1) {
+            const angle = from + (turn * Math.PI * index) / HALF_CIRCLE_SEGMENTS
+            directions[index * 2] = Math.cos(angle)
+            directions[index * 2 + 1] = Math.sin(angle)
         }
+        if (turn > 0 && known.size < MOST_DIRECTIONS) {
+            known.set(from, directions.slice())
+        }
+        return directions
     }
 }
 

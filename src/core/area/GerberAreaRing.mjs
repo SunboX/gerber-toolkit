@@ -1,25 +1,88 @@
 import { GerberAreaArithmetic } from './GerberAreaArithmetic.mjs'
 
+const FIRST_CAPACITY = 64
+
 /**
  * One closed ring on the grid. It may be drawn in any direction and may cross
- * or touch itself.
+ * or touch itself. The same ring can take one outline after the other.
  */
 export class GerberAreaRing {
     #x
     #y
+    #size = 0
 
-    /**
-     * @param {number[]} x Corner X, without a repeated last corner.
-     * @param {number[]} y Corner Y.
-     */
-    constructor(x, y) {
-        this.#x = x
-        this.#y = y
+    /** @param {number} [capacity] Expected number of corners. */
+    constructor(capacity = FIRST_CAPACITY) {
+        const size = Math.max(1, capacity)
+        this.#x = new Float64Array(size)
+        this.#y = new Float64Array(size)
     }
 
     /** @returns {number} Number of corners. */
     get size() {
-        return this.#x.length
+        return this.#size
+    }
+
+    /**
+     * Drops all corners.
+     * @returns {void}
+     */
+    clear() {
+        this.#size = 0
+    }
+
+    /**
+     * Appends one corner. A corner that repeats the last one is left out.
+     * @param {number} x Corner X.
+     * @param {number} y Corner Y.
+     * @returns {void}
+     */
+    add(x, y) {
+        const last = this.#size - 1
+        if (last >= 0 && this.#x[last] === x && this.#y[last] === y) return
+        if (last + 1 === this.#x.length) this.#resize(this.#x.length * 2)
+        this.#x[last + 1] = x
+        this.#y[last + 1] = y
+        this.#size = last + 2
+    }
+
+    /**
+     * Drops corners at the end that repeat the first one.
+     * @returns {void}
+     */
+    close() {
+        const x = this.#x
+        const y = this.#y
+        while (
+            this.#size > 1 &&
+            x[0] === x[this.#size - 1] &&
+            y[0] === y[this.#size - 1]
+        ) {
+            this.#size -= 1
+        }
+    }
+
+    /** @returns {GerberAreaRing} Ring of its own with the same corners. */
+    copy() {
+        const ring = new GerberAreaRing(this.#size)
+        ring.#x.set(this.#x.subarray(0, this.#size))
+        ring.#y.set(this.#y.subarray(0, this.#size))
+        ring.#size = this.#size
+        return ring
+    }
+
+    /**
+     * Changes the room for corners.
+     * @param {number} capacity New number of corners that fit.
+     * @returns {void}
+     */
+    #resize(capacity) {
+        const x = new Float64Array(capacity)
+        const y = new Float64Array(capacity)
+        x.set(this.#x)
+        y.set(this.#y)
+        this.#x = x
+        this.#y = y
     }
 
     /**
@@ -29,7 +92,8 @@ export class GerberAreaRing {
     reach() {
         let left = Infinity
         let right = -Infinity
-        for (const x of this.#x) {
+        for (let index = 0; index < this.#size; index += 1) {
+            const x = this.#x[index]
             if (x < left) left = x
             if (x > right) right = x
         }
@@ -49,8 +113,9 @@ export class GerberAreaRing {
         const y = this.#y
         const subject = clip ? 0 : winding
         const other = clip ? winding : 0
-        let previous = x.length - 1
-        for (let index = 0; index < x.length; index += 1) {
+        const length = this.#size
+        let previous = length - 1
+        for (let index = 0; index < length; index += 1) {
             edges.add(
                 x[previous] + shift,
                 y[previous],
@@ -71,7 +136,7 @@ export class GerberAreaRing {
     direction() {
         const x = this.#x
         const y = this.#y
-        const { length } = x
+        const length = this.#size
         let corner = 0
         for (let index = 1; index < length; index += 1) {
             if (
@@ -96,14 +161,14 @@ export class GerberAreaRing {
     }
 
     /**
-     * Tells whether the ring always turns to the same side and runs around
-     * once.
-     * @returns {boolean} Whether the ring is convex.
+     * Returns the direction of a ring that always turns to the same side and
+     * runs around once.
+     * @returns {number} 1 counterclockwise, -1 clockwise, 0 for a ring that is not convex.
      */
-    isConvex() {
+    convexDirection() {
         const x = this.#x
         const y = this.#y
-        const { length } = x
+        const length = this.#size
         let previousX = x[length - 1]
         let previousY = y[length - 1]
         let forward =
@@ -122,10 +187,10 @@ export class GerberAreaRing {
                 y[next]
             )
             if (turn > 0) {
-                if (direction < 0) return false
+                if (direction < 0) return 0
                 direction = 1
             } else if (turn < 0) {
-                if (direction > 0) return false
+                if (direction > 0) return 0
                 direction = -1
             }
             const runsForward =
@@ -137,7 +202,7 @@ export class GerberAreaRing {
             previousY = y[index]
         }
         // A ring that runs around more than once turns back more often.
-        return direction !== 0 && reversals === 2
+        return reversals === 2 ? direction : 0
     }
 
     /**
@@ -147,7 +212,7 @@ export class GerberAreaRing {
     isSimple() {
         const x = this.#x
         const y = this.#y
-        const { length } = x
+        const length = this.#size
         for (let first = 0; first < length; first += 1) {
             const end = first + 1 === length ? 0 : first + 1
             const left = x[first] < x[end] ? x[first] : x[end]
@@ -188,7 +253,7 @@ export class GerberAreaRing {
         const y = this.#y
         const before = follows ? first : second
         const corner = follows ? second : first
-        const after = corner + 1 === x.length ? 0 : corner + 1
+        const after = corner + 1 === this.#size ? 0 : corner + 1
         return (
             GerberAreaArithmetic.side(
                 x[before],

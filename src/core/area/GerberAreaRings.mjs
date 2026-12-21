@@ -1,4 +1,5 @@
 import { GerberAreaArithmetic } from './GerberAreaArithmetic.mjs'
+import { GerberAreaMemory } from './GerberAreaMemory.mjs'
 
 const BROKEN_BORDER = 'The border of an area is not closed'
 
@@ -16,7 +17,7 @@ export class GerberAreaRings {
      */
     static polygons(sweep, units) {
         const polygons = []
-        const owner = new Int32Array(sweep.count)
+        const owner = GerberAreaMemory.take(Int32Array, sweep.count)
         for (const { first, edges } of GerberAreaRings.#rings(sweep)) {
             // The border below a hole belongs to the polygon around the hole.
             const outline = sweep.border[first] > 0
@@ -26,6 +27,7 @@ export class GerberAreaRings {
             else polygons[index].push(points)
             for (const edge of edges) owner[edge] = index
         }
+        GerberAreaMemory.give(owner)
         return polygons
     }
 
@@ -36,9 +38,9 @@ export class GerberAreaRings {
      * @returns {{ first: number, edges: number[] }[]} Rings by their first edge.
      */
     static #rings(sweep) {
-        const { border, count, next } = sweep
-        const followed = new Uint8Array(count)
-        const steps = new Int32Array(sweep.x.length)
+        const { border, count, next, pointCount } = sweep
+        const followed = GerberAreaMemory.takeCleared(Uint8Array, count)
+        const steps = GerberAreaMemory.takeCleared(Int32Array, pointCount)
         const rings = []
         const close = (edges) => {
             let first = edges[0]
@@ -64,6 +66,7 @@ export class GerberAreaRings {
             } while (edge !== begin)
             close(path)
         }
+        GerberAreaMemory.give(followed, steps)
         return rings.sort((left, right) => left.first - right.first)
     }
 
