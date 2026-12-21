@@ -115,6 +115,10 @@ configures common entry, expanded-byte, and compression-ratio ceilings.
 - Where the unpacked copy of an archive lies beside it, the unpacked file is
   used. Hidden files and folders and `__MACOSX` are left out.
 
+- A layer with an area that cannot be computed gives a
+  `GERBER_AREA_NOT_COMPUTED` or `GERBER_LAYER_NOT_COMPUTED` diagnostic, and
+  everything else opens. The [model format](model-format.md) describes both.
+
 Files without a known suffix are fabrication files when they start with a
 Gerber or Excellon command and hold a whole one within their first 2048
 characters. `supports()` unpacks no more than that start.

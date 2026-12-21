@@ -23,6 +23,13 @@ frames, step-repeat draw-run identity, transparent containment nodes, concave
 crossings, 140,000-segment chain flattening, and bounded 8,000/16,000-segment
 scaling.
 
+Areas are tested in three ways. Random edges are split by the area computation
+and by a plain one with whole numbers of any length, and both have to agree.
+Joined, cut, and intersected images are checked at sample points and for closed
+borders that do not cross. Invented layers that earlier versions could not
+compute have to open completely, and layers with a forced failure have to be
+reported without costing the others.
+
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable
 0.1.21 baseline. It enforces both relative regression limits and absolute time
@@ -33,7 +40,8 @@ Tests use synthetic Gerber, Excellon, and ZIP payloads generated in code.
 Production fabrication packages and source-derived fixture names must not be
 committed.
 
-The published runtime is held below a 724 kB unpacked package envelope. That
-budget includes the browser-safe ordered polygon compositor and the shared
+The published runtime is held below an 840 kB unpacked package envelope. That
+budget includes the area computation, which replaces a dependency of 744 kB with
+94 kB of source, the browser-safe ordered polygon compositor, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, and frozen
 development baselines remain excluded from the tarball.

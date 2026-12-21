@@ -1,4 +1,4 @@
-import polygonClipping from 'polygon-clipping'
+import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
 
 const CURVE_SEGMENTS = 32
 
@@ -41,7 +41,7 @@ export class GerberCircuitJsonApertureHoleProjector {
             y
         )
         transformed.push({ ...transformed[0] })
-        return polygonClipping.difference(outer, [
+        return GerberAreaOperation.difference(outer, [
             [transformed.map((point) => [point.x, point.y])]
         ])
     }

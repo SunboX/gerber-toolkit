@@ -66,6 +66,18 @@ files become physical opening images, and partially intersected copper is split
 into covered and exposed BREP rows. If polarity needs a domain but no profile is
 available, aggregate fabrication bounds are used with an explicit diagnostic.
 
+Composed borders lie on a grid of 0.000001 mm, and every step of the computation
+moves them by less than 0.000002 mm. An area that cannot be computed is missing
+from `model` and reported in `diagnostics`:
+
+| Code                        | Meaning                                                                                                                                                |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GERBER_AREA_NOT_COMPUTED`  | Single areas of a layer are missing, `details.missingAreaCount` is their number. For the area of the board, the bounds of all layers are used instead. |
+| `GERBER_LAYER_NOT_COMPUTED` | All areas of a layer are missing.                                                                                                                      |
+
+Both are warnings: the file was read, and its native layer is complete. `source`
+and the message name the file, and the message ends with the reason.
+
 The adapter does not infer components, nets, pins, schematics, or assembly
 models when the source omits the corresponding facts. Native details that have
 no lossless CircuitJSON representation remain available in the Gerber

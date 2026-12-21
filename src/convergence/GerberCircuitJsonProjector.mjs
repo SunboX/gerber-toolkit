@@ -1,7 +1,9 @@
+import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
 import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
 import { GerberCircuitJsonArtworkImageProjector } from './GerberCircuitJsonArtworkImageProjector.mjs'
 import { GerberCircuitJsonArtworkProjector } from './GerberCircuitJsonArtworkProjector.mjs'
 import { GerberCircuitJsonCopperImageProjector } from './GerberCircuitJsonCopperImageProjector.mjs'
+import { GerberCircuitJsonLayerReport } from './GerberCircuitJsonLayerReport.mjs'
 import { GerberCircuitJsonLayerSemantics } from './GerberCircuitJsonLayerSemantics.mjs'
 import { GerberCircuitJsonOutlineProjector } from './GerberCircuitJsonOutlineProjector.mjs'
 import { GerberCircuitJsonOwnershipIndex } from './GerberCircuitJsonOwnershipIndex.mjs'
@@ -23,7 +25,17 @@ export class GerberCircuitJsonProjector {
         const ownership = GerberCircuitJsonOwnershipIndex.build(layers)
         document.diagnostics ||= []
         document.diagnostics.push(...ownership.diagnostics)
-        const domain = GerberCircuitJsonPhysicalImage.domain(profile, document)
+        const reports = layers.map(
+            (layer) => new GerberCircuitJsonLayerReport(layer)
+        )
+        const outline = layers.findIndex((layer) =>
+            GerberCircuitJsonLayerSemantics.isBoardOutline(layer)
+        )
+        const domain = GerberCircuitJsonPhysicalImage.domain(
+            profile,
+            document,
+            reports[Math.max(outline, 0)] ?? new GerberCircuitJsonLayerReport()
+        )
         const copperLayerCount =
             GerberCircuitJsonLayerSemantics.copperLayerCount(layers)
         const explicitPhysicalPolarity = layers.some(
@@ -40,9 +52,12 @@ export class GerberCircuitJsonProjector {
                     'Negative file or image polarity used aggregate fabrication bounds because no closed board profile was available.'
             })
         }
+        const images = new Map()
         const masks = GerberCircuitJsonProjector.#maskImages(
             layers,
-            domain.image
+            domain,
+            reports,
+            images
         )
         const model = [
             ...GerberCircuitJsonProjector.#boards(
@@ -54,45 +69,63 @@ export class GerberCircuitJsonProjector {
             ...ownership.rows
         ]
         for (let layerIndex = 0; layerIndex < layers.length; layerIndex += 1) {
-            GerberCircuitJsonProjector.#layer(
+            const rows = GerberCircuitJsonProjector.#layer(
                 layers[layerIndex],
                 layerIndex,
-                model,
-                masks,
-                domain.image,
-                ownership
+                {
+                    domain,
+                    images,
+                    masks,
+                    ownership,
+                    report: reports[layerIndex]
+                }
             )
+            // A layer can have more rows than one call takes arguments.
+            for (const row of rows) model.push(row)
+        }
+        for (const report of reports) {
+            document.diagnostics.push(...report.diagnostics())
         }
         return model
     }
 
     /**
-     * Groups native solder-mask opening primitives by board side.
+     * Composes the solder-mask openings of every board side. A mask layer that
+     * cannot be computed counts as missing.
      * @param {Record<string, any>[]} layers Native layers.
-     * @returns {Map<string, Record<string, any>[]>} Side-indexed openings.
+     * @param {ReturnType<typeof GerberCircuitJsonPhysicalImage.domain>} domain Finite board domain.
+     * @param {GerberCircuitJsonLayerReport[]} reports Report of every layer.
+     * @param {Map<Record<string, any>, number[][][][]>} images Receives the composed file images.
+     * @returns {Map<string, number[][][][]>} Openings by side.
      */
-    static #maskImages(layers, domain) {
+    static #maskImages(layers, domain, reports, images) {
         const masks = new Map()
-        for (const layer of layers) {
-            const semantics = GerberCircuitJsonLayerSemantics.resolve(layer)
-            if (semantics.kind !== 'mask') continue
-            const images = masks.get(semantics.circuitLayer) || []
-            images.push(
-                GerberCircuitJsonPhysicalImage.maskOpenings(
+        layers.forEach((layer, index) => {
+            const { circuitLayer, kind } =
+                GerberCircuitJsonLayerSemantics.resolve(layer)
+            if (kind !== 'mask') return
+            const report = reports[index]
+            const known = masks.get(circuitLayer)
+            const openings = report.layer(() => {
+                const image = GerberCircuitJsonCopperImageProjector.compose(
                     layer.primitives || [],
-                    domain,
-                    GerberCircuitJsonPhysicalImage.filePolarity(layer),
-                    layer.imagePolarity
+                    report
                 )
-            )
-            masks.set(semantics.circuitLayer, images)
-        }
-        return new Map(
-            [...masks].map(([side, images]) => [
-                side,
-                GerberCircuitJsonPhysicalImage.union(images)
-            ])
-        )
+                images.set(layer, image)
+                const own = GerberCircuitJsonPhysicalImage.maskOpenings(
+                    GerberCircuitJsonPhysicalImage.generatedImage(
+                        image,
+                        domain,
+                        layer.imagePolarity
+                    ),
+                    domain,
+                    GerberCircuitJsonPhysicalImage.filePolarity(layer)
+                )
+                return known ? GerberAreaOperation.union([known, own]) : own
+            })
+            if (openings) masks.set(circuitLayer, openings)
+        })
+        return masks
     }
 
     /**
@@ -149,191 +182,217 @@ export class GerberCircuitJsonProjector {
      * Projects one fabrication layer without inventing unsupported semantics.
      * @param {Record<string, any>} layer Native layer.
      * @param {number} layerIndex Stable layer index.
-     * @param {Record<string, any>[]} model Destination.
-     * @param {Map<string, Record<string, any>[]>} masks Side mask openings.
-     * @returns {void}
+     * @param {Record<string, any>} context Board domain, composed images, mask openings, ownership, and layer report.
+     * @returns {Record<string, any>[]} Canonical rows.
      */
-    static #layer(layer, layerIndex, model, masks, domain, ownership) {
+    static #layer(layer, layerIndex, context) {
         const semantics = GerberCircuitJsonLayerSemantics.resolve(layer)
-        const circuitLayer = semantics.circuitLayer
-        const primitives = Array.isArray(layer?.primitives)
-            ? layer.primitives
-            : []
-        const filePolarity = GerberCircuitJsonPhysicalImage.filePolarity(layer)
-        const hasReversedImage = layer?.imagePolarity === 'negative'
-        if (semantics.kind === 'copper') {
-            const hasMask = masks.has(circuitLayer)
-            const mask = masks.get(circuitLayer)
-            const sourceImage =
-                filePolarity || hasReversedImage
-                    ? GerberCircuitJsonPhysicalImage.generatedImage(
-                          primitives,
-                          domain,
-                          layer.imagePolarity
-                      )
-                    : null
-            const requiresPhysicalImage =
-                filePolarity === 'negative' ||
-                hasReversedImage ||
-                (filePolarity === 'positive' &&
-                    !GerberCircuitJsonPhysicalImage.isWithin(
-                        sourceImage,
-                        domain
-                    ))
-            if (requiresPhysicalImage) {
-                const material = GerberCircuitJsonPhysicalImage.copper(
-                    primitives,
-                    domain,
-                    filePolarity || 'positive',
-                    layer.imagePolarity
-                )
-                model.push(
-                    ...(hasMask
-                        ? GerberCircuitJsonSolderMaskProjector.projectImage(
-                              material,
-                              mask,
-                              circuitLayer,
-                              layerIndex
-                          )
-                        : GerberCircuitJsonCopperImageProjector.rows(
-                              material,
-                              circuitLayer,
-                              `gerber_physical_${layerIndex}`
-                          ))
-                )
-            } else if (hasMask) {
-                model.push(
-                    ...GerberCircuitJsonSolderMaskProjector.project(
-                        primitives,
-                        mask,
-                        circuitLayer,
-                        layerIndex,
-                        (primitive, id) =>
-                            GerberCircuitJsonProjector.#copper(
-                                primitive,
-                                circuitLayer,
-                                id,
-                                ownership.facts(primitive)
-                            )
-                    )
-                )
-            } else {
-                GerberCircuitJsonProjector.#copperLayer(
-                    primitives,
-                    circuitLayer,
-                    layerIndex,
-                    model,
-                    ownership
-                )
-            }
-        } else if (
-            semantics.kind !== 'outline' &&
-            semantics.kind !== 'mask' &&
-            (filePolarity || hasReversedImage)
-        ) {
-            const material = GerberCircuitJsonPhysicalImage.material(
-                primitives,
-                domain,
-                filePolarity || 'positive',
-                layer.imagePolarity
+        const project = {
+            copper: GerberCircuitJsonProjector.#copperLayer,
+            outline: () => []
+        }[semantics.kind]
+        const rows = context.report.layer(() =>
+            (project || GerberCircuitJsonProjector.#artworkLayer)(
+                layer,
+                layerIndex,
+                semantics,
+                context
             )
-            model.push(
-                ...(semantics.kind === 'silkscreen'
-                    ? GerberCircuitJsonArtworkImageProjector.silkscreenImage(
-                          material,
-                          circuitLayer,
-                          layerIndex,
-                          ownership.commonComponentId(primitives)
-                      )
-                    : GerberCircuitJsonArtworkImageProjector.notesImage(
-                          material,
-                          circuitLayer,
-                          layerIndex,
-                          semantics.kind
-                      ))
-            )
-        } else {
-            if (
-                semantics.kind !== 'outline' &&
-                GerberCircuitJsonArtworkImageProjector.requiresComposition(
-                    primitives
-                )
-            ) {
-                model.push(
-                    ...(semantics.kind === 'silkscreen'
-                        ? GerberCircuitJsonArtworkImageProjector.silkscreen(
-                              primitives,
-                              circuitLayer,
-                              layerIndex,
-                              ownership.commonComponentId(primitives)
-                          )
-                        : GerberCircuitJsonArtworkImageProjector.notes(
-                              primitives,
-                              circuitLayer,
-                              layerIndex,
-                              semantics.kind
-                          ))
-                )
-            } else {
-                for (let index = 0; index < primitives.length; index += 1) {
-                    if (semantics.kind === 'outline') continue
-                    model.push(
-                        ...GerberCircuitJsonArtworkProjector.project(
-                            primitives[index],
-                            semantics,
-                            `${layerIndex}_${index}`,
-                            ownership.facts(primitives[index])
-                        )
-                    )
-                }
-            }
-        }
+        )
         const drills = Array.isArray(layer?.drills) ? layer.drills : []
-        for (let index = 0; index < drills.length; index += 1) {
-            model.push(
-                GerberCircuitJsonProjector.#hole(
-                    drills[index],
-                    layerIndex,
-                    index
-                )
+        return [
+            ...(rows || []),
+            ...drills.map((drill, index) =>
+                GerberCircuitJsonProjector.#hole(drill, layerIndex, index)
             )
+        ]
+    }
+
+    /**
+     * Projects one copper layer. Separate primitives keep their own rows. A
+     * layer with clear exposures, reversed material, or copper beside the
+     * board becomes one image.
+     * @param {Record<string, any>} layer Native layer.
+     * @param {number} layerIndex Stable layer index.
+     * @param {Record<string, any>} semantics Layer semantics.
+     * @param {Record<string, any>} context Layer context.
+     * @returns {Record<string, any>[]} Canonical rows.
+     */
+    static #copperLayer(layer, layerIndex, semantics, context) {
+        const { circuitLayer } = semantics
+        const { masks, ownership, report } = context
+        const primitives = GerberCircuitJsonProjector.#primitives(layer)
+        const openings = masks.get(circuitLayer)
+        const image = GerberCircuitJsonProjector.#copperImage(layer, context)
+        if (image) {
+            return openings
+                ? GerberCircuitJsonSolderMaskProjector.projectImage(
+                      image.geometry,
+                      openings,
+                      circuitLayer,
+                      `${layerIndex}${image.isPhysical ? '' : '_0'}`
+                  )
+                : GerberCircuitJsonCopperImageProjector.rows(
+                      image.geometry,
+                      circuitLayer,
+                      `gerber_${image.isPhysical ? 'physical' : 'image'}_${layerIndex}`
+                  )
+        }
+        const project = (primitive, id) =>
+            GerberCircuitJsonProjector.#copper(
+                primitive,
+                circuitLayer,
+                id,
+                ownership.facts(primitive)
+            )
+        return openings
+            ? GerberCircuitJsonSolderMaskProjector.project(
+                  primitives,
+                  openings,
+                  circuitLayer,
+                  layerIndex,
+                  project,
+                  report
+              )
+            : primitives.flatMap((primitive, index) =>
+                  report.area(() =>
+                      project(primitive, `${layerIndex}_${index}`)
+                  )
+              )
+    }
+
+    /**
+     * Composes a copper layer that cannot be shown by separate primitives.
+     * @param {Record<string, any>} layer Native layer.
+     * @param {Record<string, any>} context Layer context.
+     * @returns {{ geometry: number[][][][], isPhysical: boolean } | null} Image, or null when separate primitives are sufficient.
+     */
+    static #copperImage(layer, { domain, report }) {
+        const primitives = GerberCircuitJsonProjector.#primitives(layer)
+        const filePolarity = GerberCircuitJsonPhysicalImage.filePolarity(layer)
+        const isReversed = layer?.imagePolarity === 'negative'
+        const isPositive = filePolarity === 'positive' && !isReversed
+        const isComposed =
+            GerberCircuitJsonCopperImageProjector.requiresComposition(
+                primitives
+            )
+        if (!isComposed) {
+            if (!filePolarity && !isReversed) return null
+            // Dark copper lies on the board when all of its parts do.
+            const isWithin =
+                isPositive &&
+                primitives.every((primitive) =>
+                    GerberCircuitJsonProjector.#isWithin(primitive, domain)
+                )
+            if (isWithin) return null
+        }
+        const composed = GerberCircuitJsonCopperImageProjector.compose(
+            primitives,
+            report
+        )
+        if (!filePolarity && !isReversed) {
+            return { geometry: composed, isPhysical: false }
+        }
+        const { material, isWithin } = GerberCircuitJsonPhysicalImage.material(
+            GerberCircuitJsonPhysicalImage.generatedImage(
+                composed,
+                domain,
+                layer.imagePolarity
+            ),
+            domain,
+            filePolarity || 'positive'
+        )
+        return isPositive && isWithin
+            ? { geometry: composed, isPhysical: false }
+            : { geometry: material, isPhysical: true }
+    }
+
+    /**
+     * Tells whether a primitive lies on the board. One that cannot be computed
+     * does not decide this, it is reported when it is drawn.
+     * @param {Record<string, any>} primitive Native primitive.
+     * @param {ReturnType<typeof GerberCircuitJsonPhysicalImage.domain>} domain Finite board domain.
+     * @returns {boolean} Whether nothing of it lies beside the board.
+     */
+    static #isWithin(primitive, domain) {
+        try {
+            return GerberCircuitJsonPhysicalImage.isWithin(
+                GerberCircuitJsonCopperImageProjector.primitiveGeometry(
+                    primitive
+                ),
+                domain
+            )
+        } catch {
+            return true
         }
     }
 
     /**
-     * Projects one copper layer while attaching contained clear artwork as
-     * BREP holes instead of misrepresenting it as documentation.
-     * @param {Record<string, any>[]} primitives Native layer primitives.
-     * @param {string} layer Canonical copper layer.
+     * Projects one layer of legend, paste, or other artwork.
+     * @param {Record<string, any>} layer Native layer.
      * @param {number} layerIndex Stable layer index.
-     * @param {Record<string, any>[]} model Destination.
-     * @returns {void}
+     * @param {Record<string, any>} semantics Layer semantics.
+     * @param {Record<string, any>} context Layer context.
+     * @returns {Record<string, any>[]} Canonical rows.
      */
-    static #copperLayer(primitives, layer, layerIndex, model, ownership) {
+    static #artworkLayer(layer, layerIndex, semantics, context) {
+        const { domain, images, ownership, report } = context
+        const { circuitLayer, kind } = semantics
+        const primitives = GerberCircuitJsonProjector.#primitives(layer)
+        const filePolarity = GerberCircuitJsonPhysicalImage.filePolarity(layer)
+        const isPhysical =
+            kind !== 'mask' &&
+            Boolean(filePolarity || layer?.imagePolarity === 'negative')
         if (
-            GerberCircuitJsonCopperImageProjector.requiresComposition(
+            !isPhysical &&
+            !GerberCircuitJsonArtworkImageProjector.requiresComposition(
                 primitives
             )
         ) {
-            model.push(
-                ...GerberCircuitJsonCopperImageProjector.project(
-                    primitives,
-                    layer,
-                    layerIndex
-                )
-            )
-            return
-        }
-        for (let index = 0; index < primitives.length; index += 1) {
-            model.push(
-                ...GerberCircuitJsonProjector.#copper(
-                    primitives[index],
-                    layer,
-                    `${layerIndex}_${index}`,
-                    ownership.facts(primitives[index])
+            return primitives.flatMap((primitive, index) =>
+                report.area(() =>
+                    GerberCircuitJsonArtworkProjector.project(
+                        primitive,
+                        semantics,
+                        `${layerIndex}_${index}`,
+                        ownership.facts(primitive)
+                    )
                 )
             )
         }
+        const composed =
+            images.get(layer) ??
+            GerberCircuitJsonCopperImageProjector.compose(primitives, report)
+        images.delete(layer)
+        const image = isPhysical
+            ? GerberCircuitJsonPhysicalImage.material(
+                  GerberCircuitJsonPhysicalImage.generatedImage(
+                      composed,
+                      domain,
+                      layer.imagePolarity
+                  ),
+                  domain,
+                  filePolarity || 'positive'
+              ).material
+            : composed
+        return kind === 'silkscreen'
+            ? GerberCircuitJsonArtworkImageProjector.silkscreenImage(
+                  image,
+                  circuitLayer,
+                  layerIndex,
+                  ownership.commonComponentId(primitives)
+              )
+            : GerberCircuitJsonArtworkImageProjector.notesImage(
+                  image,
+                  circuitLayer,
+                  layerIndex,
+                  kind
+              )
+    }
+
+    /** @param {Record<string, any>} layer Native layer. @returns {Record<string, any>[]} Its primitives. */
+    static #primitives(layer) {
+        return Array.isArray(layer?.primitives) ? layer.primitives : []
     }
 
     /**

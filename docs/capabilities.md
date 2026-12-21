@@ -43,6 +43,8 @@ The native adapter performs one projection into CircuitJSON before shared
 services run. Simple dark traces and pads stay simple. Ordered polygon
 composition is reserved for clear exposures, macros/blocks, standard aperture
 holes, physical file/image polarity, and partial solder-mask intersections.
+Areas are computed on a grid of 0.000001 mm, where edges only meet in common
+points, so artwork whose edges almost lie on each other is composed as well.
 Closed profiles define finite physical domains, including multiple boards and
 cutouts. Explicit X2 object attributes supply component, port, net, and trace
 ownership; absent attributes never produce guessed connectivity.

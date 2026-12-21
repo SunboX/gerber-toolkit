@@ -1,8 +1,7 @@
-import polygonClipping from 'polygon-clipping'
-
+import { GerberAreaCanvas } from '../core/area/GerberAreaCanvas.mjs'
+import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
 import { GerberCircuitJsonApertureHoleProjector } from './GerberCircuitJsonApertureHoleProjector.mjs'
 import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
-import { GerberCircuitJsonPolygonUnion } from './GerberCircuitJsonPolygonUnion.mjs'
 import { GerberCircuitJsonSquareStroke } from './GerberCircuitJsonSquareStroke.mjs'
 
 const CURVE_SEGMENTS = 32
@@ -10,12 +9,17 @@ const CURVE_SEGMENTS = 32
 /** Composites ordered Gerber copper artwork into canonical BREP geometry. */
 export class GerberCircuitJsonCopperImageProjector {
     /**
-     * Returns the ordered image geometry for other canonical artwork families.
+     * Returns the ordered image geometry of one layer. An exposure that cannot
+     * be computed is left out and reported.
      * @param {Record<string, any>[]} primitives Native primitives.
+     * @param {import('./GerberCircuitJsonLayerReport.mjs').GerberCircuitJsonLayerReport} report Layer report.
      * @returns {number[][][][]} MultiPolygon image.
      */
-    static compose(primitives) {
-        return GerberCircuitJsonCopperImageProjector.#compose(primitives)
+    static compose(primitives, report) {
+        return GerberCircuitJsonCopperImageProjector.#compose(
+            primitives,
+            (compute) => report.area(compute)
+        )
     }
 
     /**
@@ -51,22 +55,6 @@ export class GerberCircuitJsonCopperImageProjector {
      */
     static requiresComposition(primitives) {
         return primitives.some((primitive) => primitive?.polarity === 'clear')
-    }
-
-    /**
-     * Applies every dark/clear exposure in source order and emits BREP pours.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {string} layer Canonical copper layer.
-     * @param {number} layerIndex Stable layer index.
-     * @returns {Record<string, any>[]} Canonical copper image rows.
-     */
-    static project(primitives, layer, layerIndex) {
-        const image = GerberCircuitJsonCopperImageProjector.#compose(primitives)
-        return GerberCircuitJsonCopperImageProjector.#rows(
-            image,
-            layer,
-            `gerber_image_${layerIndex}`
-        )
     }
 
     /**
@@ -122,52 +110,22 @@ export class GerberCircuitJsonCopperImageProjector {
     }
 
     /**
-     * Composites one ordered primitive list into a polygon-clipping image.
+     * Composites one ordered primitive list into an image.
      * @param {Record<string, any>[]} primitives Native primitives.
+     * @param {(compute: () => number[][][][]) => number[][][][]} [guard] Runs the computation of one exposure.
      * @returns {number[][][][]} MultiPolygon image.
      */
-    static #compose(primitives) {
-        let image = []
-        let batch = []
-        let polarity = null
-        const flush = () => {
-            if (!batch.length) return
-            const geometry = GerberCircuitJsonPolygonUnion.union(batch)
-            image = GerberCircuitJsonCopperImageProjector.#apply(
-                image,
-                geometry,
-                polarity
-            )
-            batch = []
-        }
+    static #compose(primitives, guard = (compute) => compute()) {
+        const canvas = new GerberAreaCanvas()
         for (const primitive of primitives) {
-            const geometry =
-                GerberCircuitJsonCopperImageProjector.#geometry(primitive)
-            if (!geometry.length) continue
-            const nextPolarity =
-                primitive?.polarity || primitive?.exposure || 'dark'
-            if (polarity !== null && nextPolarity !== polarity) flush()
-            polarity = nextPolarity
-            batch.push(geometry)
+            canvas.expose(
+                guard(() =>
+                    GerberCircuitJsonCopperImageProjector.#geometry(primitive)
+                ),
+                (primitive?.polarity || primitive?.exposure) === 'clear'
+            )
         }
-        flush()
-        return image
-    }
-
-    /**
-     * Applies one polygon operand to the accumulated Gerber image.
-     * @param {number[][][][]} image Current image.
-     * @param {number[][][][]} geometry Operand geometry.
-     * @param {string} polarity Dark or clear polarity.
-     * @returns {number[][][][]} Updated image.
-     */
-    static #apply(image, geometry, polarity) {
-        if (polarity === 'clear') {
-            return image.length
-                ? polygonClipping.difference(image, geometry)
-                : []
-        }
-        return image.length ? polygonClipping.union(image, geometry) : geometry
+        return canvas.image()
     }
 
     /**
@@ -343,18 +301,14 @@ export class GerberCircuitJsonCopperImageProjector {
      * @returns {number[][][][]} Local macro geometry.
      */
     static #macro(primitives) {
-        let image = []
+        const canvas = new GerberAreaCanvas()
         for (const primitive of primitives) {
-            const geometry =
-                GerberCircuitJsonCopperImageProjector.#macroGeometry(primitive)
-            if (!geometry.length) continue
-            image = GerberCircuitJsonCopperImageProjector.#apply(
-                image,
-                geometry,
-                primitive.exposure || 'dark'
+            canvas.expose(
+                GerberCircuitJsonCopperImageProjector.#macroGeometry(primitive),
+                primitive.exposure === 'clear'
             )
         }
-        return image
+        return canvas.image()
     }
 
     /**
@@ -465,7 +419,7 @@ export class GerberCircuitJsonCopperImageProjector {
             GerberCircuitJsonCopperImageProjector.#number(primitive.ringGap)
         )
         const count = Math.max(0, Math.trunc(Number(primitive.ringCount) || 0))
-        let image = []
+        const parts = []
         let diameter = GerberCircuitJsonCopperImageProjector.#positive(
             primitive.outerDiameter
         )
@@ -481,7 +435,7 @@ export class GerberCircuitJsonCopperImageProjector {
             )
             const innerDiameter = Math.max(0, diameter - thickness * 2)
             const ring = innerDiameter
-                ? polygonClipping.difference(
+                ? GerberAreaOperation.difference(
                       outer,
                       GerberCircuitJsonCopperImageProjector.#polygon(
                           GerberCircuitJsonCopperImageProjector.#ellipse(
@@ -494,7 +448,7 @@ export class GerberCircuitJsonCopperImageProjector {
                       )
                   )
                 : outer
-            image = image.length ? polygonClipping.union(image, ring) : ring
+            parts.push(ring)
             diameter -= (thickness + gap) * 2
         }
         const crossLength = GerberCircuitJsonCopperImageProjector.#positive(
@@ -503,7 +457,7 @@ export class GerberCircuitJsonCopperImageProjector {
         const crossWidth = GerberCircuitJsonCopperImageProjector.#positive(
             primitive.crosshairThickness
         )
-        const cross = polygonClipping.union(
+        parts.push(
             GerberCircuitJsonCopperImageProjector.#polygon(
                 GerberCircuitJsonCopperImageProjector.#rectangle(
                     x,
@@ -523,11 +477,8 @@ export class GerberCircuitJsonCopperImageProjector {
                 )
             )
         )
-        const combined = image.length
-            ? polygonClipping.union(image, cross)
-            : cross
         return GerberCircuitJsonCopperImageProjector.#rotate(
-            combined,
+            GerberAreaOperation.union(parts),
             primitive.rotation,
             0,
             0
@@ -560,8 +511,8 @@ export class GerberCircuitJsonCopperImageProjector {
                 0
             )
         )
-        let image = innerDiameter
-            ? polygonClipping.difference(
+        const ring = innerDiameter
+            ? GerberAreaOperation.difference(
                   outer,
                   GerberCircuitJsonCopperImageProjector.#polygon(
                       GerberCircuitJsonCopperImageProjector.#ellipse(
@@ -577,8 +528,8 @@ export class GerberCircuitJsonCopperImageProjector {
         const gap = GerberCircuitJsonCopperImageProjector.#positive(
             primitive.gap
         )
-        const clear = polygonClipping.union(
-            GerberCircuitJsonCopperImageProjector.#polygon(
+        const gaps = [
+            ...GerberCircuitJsonCopperImageProjector.#polygon(
                 GerberCircuitJsonCopperImageProjector.#rectangle(
                     x,
                     y,
@@ -587,7 +538,7 @@ export class GerberCircuitJsonCopperImageProjector {
                     0
                 )
             ),
-            GerberCircuitJsonCopperImageProjector.#polygon(
+            ...GerberCircuitJsonCopperImageProjector.#polygon(
                 GerberCircuitJsonCopperImageProjector.#rectangle(
                     x,
                     y,
@@ -596,10 +547,9 @@ export class GerberCircuitJsonCopperImageProjector {
                     0
                 )
             )
-        )
-        image = polygonClipping.difference(image, clear)
+        ]
         return GerberCircuitJsonCopperImageProjector.#rotate(
-            image,
+            GerberAreaOperation.difference(ring, gaps),
             primitive.rotation,
             0,
             0

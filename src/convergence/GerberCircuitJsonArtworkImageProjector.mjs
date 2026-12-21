@@ -1,5 +1,3 @@
-import { GerberCircuitJsonCopperImageProjector } from './GerberCircuitJsonCopperImageProjector.mjs'
-
 /** Projects ordered non-copper artwork after applying dark/clear composition. */
 export class GerberCircuitJsonArtworkImageProjector {
     /**
@@ -16,25 +14,8 @@ export class GerberCircuitJsonArtworkImageProjector {
     }
 
     /**
-     * Emits composed X2 Legend artwork as silkscreen BREP graphics.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {'top' | 'bottom'} layer Board side.
-     * @param {number} layerIndex Stable layer index.
-     * @param {string} [pcbComponentId] Common component owner.
-     * @returns {Record<string, any>[]} Silkscreen rows.
-     */
-    static silkscreen(primitives, layer, layerIndex, pcbComponentId = '') {
-        return GerberCircuitJsonArtworkImageProjector.silkscreenImage(
-            GerberCircuitJsonCopperImageProjector.compose(primitives),
-            layer,
-            layerIndex,
-            pcbComponentId
-        )
-    }
-
-    /**
-     * Emits an interpreted physical image as silkscreen BREP graphics.
-     * @param {number[][][][]} image Physical MultiPolygon image.
+     * Emits composed legend artwork as silkscreen BREP graphics.
+     * @param {number[][][][]} image Composed MultiPolygon image.
      * @param {'top' | 'bottom'} layer Board side.
      * @param {number} layerIndex Stable layer index.
      * @param {string} [pcbComponentId] Common component owner.
@@ -59,25 +40,8 @@ export class GerberCircuitJsonArtworkImageProjector {
     }
 
     /**
-     * Emits composed unsupported artwork as neutral final-image boundaries.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {'top' | 'bottom'} layer Board side.
-     * @param {number} layerIndex Stable layer index.
-     * @param {string} semantic Source semantic.
-     * @returns {Record<string, any>[]} Note paths.
-     */
-    static notes(primitives, layer, layerIndex, semantic) {
-        return GerberCircuitJsonArtworkImageProjector.notesImage(
-            GerberCircuitJsonCopperImageProjector.compose(primitives),
-            layer,
-            layerIndex,
-            semantic
-        )
-    }
-
-    /**
-     * Emits an interpreted physical image as neutral boundary paths.
-     * @param {number[][][][]} image Physical MultiPolygon image.
+     * Emits other composed artwork as neutral boundary paths.
+     * @param {number[][][][]} image Composed MultiPolygon image.
      * @param {'top' | 'bottom'} layer Board side.
      * @param {number} layerIndex Stable layer index.
      * @param {string} semantic Source semantic.

@@ -15,6 +15,8 @@ extensions.
   deep and without losing readable layers to a damaged file.
 - Canonical CircuitJSON projection for representable PCB geometry, physical
   mask/polarity state, and explicit X2 ownership/connectivity facts.
+- Areas of any drawable artwork, computed without failing on nearly equal edges;
+  an area that still fails is reported and costs no other layer.
 - Common immutable envelopes, assets, diagnostics, errors, progress,
   cancellation, archive limits, workers, and capability discovery.
 - Shared CircuitJSON rendering, interaction, query, manufacturing, simulation,

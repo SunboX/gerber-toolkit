@@ -1,22 +1,38 @@
-import polygonClipping from 'polygon-clipping'
-
-import { GerberCircuitJsonCopperImageProjector } from './GerberCircuitJsonCopperImageProjector.mjs'
+import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
+import { GerberAreaStencil } from '../core/area/GerberAreaStencil.mjs'
 
 /** Interprets an X2 file image inside the finite physical board domain. */
 export class GerberCircuitJsonPhysicalImage {
     /**
+     * Resolves the board area. A profile that cannot be computed is reported
+     * and replaced by the bounds of all layers.
+     * @param {Record<string, any>} profile Projected board profile.
+     * @param {Record<string, any>} document Native Gerber document.
+     * @param {import('./GerberCircuitJsonLayerReport.mjs').GerberCircuitJsonLayerReport} report Report of the profile layer.
+     * @returns {{ image: number[][][][], stencil: GerberAreaStencil, fallback: boolean }} Finite domain.
+     */
+    static domain(profile, document, report) {
+        const [domain] = report.area(() => [
+            GerberCircuitJsonPhysicalImage.#boardDomain(profile, document)
+        ])
+        return (
+            domain ?? GerberCircuitJsonPhysicalImage.#boardDomain({}, document)
+        )
+    }
+
+    /**
      * Builds the union of board outlines minus every owned cutout.
      * @param {Record<string, any>} profile Projected board profile.
      * @param {Record<string, any>} document Native Gerber document.
-     * @returns {{ image: number[][][][], fallback: boolean }} Finite domain.
+     * @returns {{ image: number[][][][], stencil: GerberAreaStencil, fallback: boolean }} Finite domain.
      */
-    static domain(profile, document) {
+    static #boardDomain(profile, document) {
         const boards = (profile?.boards || [])
             .map((board) =>
                 GerberCircuitJsonPhysicalImage.#polygon(board.outline)
             )
             .filter((image) => image.length)
-        let image = GerberCircuitJsonPhysicalImage.#union(boards)
+        let image = GerberAreaOperation.union(boards)
         const fallback = !image.length
         if (fallback) {
             image = GerberCircuitJsonPhysicalImage.#boundsDomain(
@@ -29,12 +45,12 @@ export class GerberCircuitJsonPhysicalImage {
             )
             .filter((cutout) => cutout.length)
         if (image.length && cutouts.length) {
-            image = polygonClipping.difference(
+            image = GerberAreaOperation.difference(
                 image,
-                GerberCircuitJsonPhysicalImage.#union(cutouts)
+                GerberAreaOperation.union(cutouts)
             )
         }
-        return { image, fallback }
+        return { image, stencil: new GerberAreaStencil(image), fallback }
     }
 
     /**
@@ -53,107 +69,66 @@ export class GerberCircuitJsonPhysicalImage {
     }
 
     /**
-     * Resolves material-present copper from a fully composed file image.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {number[][][][]} domain Finite board domain.
-     * @param {'negative' | 'positive'} polarity X2 material polarity.
-     * @param {'negative' | 'positive' | undefined} imagePolarity Legacy image polarity.
-     * @returns {number[][][][]} Physical copper material.
-     */
-    static copper(primitives, domain, polarity, imagePolarity) {
-        const image = GerberCircuitJsonPhysicalImage.generatedImage(
-            primitives,
-            domain,
-            imagePolarity
-        )
-        if (!domain.length) return polarity === 'negative' ? [] : image
-        return polarity === 'negative'
-            ? polygonClipping.difference(domain, image)
-            : image.length
-              ? polygonClipping.intersection(image, domain)
-              : []
-    }
-
-    /**
-     * Resolves solder-mask openings from a fully composed file image.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {number[][][][]} domain Finite board domain.
-     * @param {'negative' | 'positive' | null} polarity X2 material polarity.
-     * @param {'negative' | 'positive' | undefined} imagePolarity Legacy image polarity.
-     * @returns {number[][][][]} Physical mask openings.
-     */
-    static maskOpenings(primitives, domain, polarity, imagePolarity) {
-        const image = GerberCircuitJsonPhysicalImage.generatedImage(
-            primitives,
-            domain,
-            imagePolarity
-        )
-        if (!polarity) return image
-        if (!domain.length) return polarity === 'negative' ? image : []
-        return polarity === 'negative'
-            ? image.length
-                ? polygonClipping.intersection(image, domain)
-                : []
-            : polygonClipping.difference(domain, image)
-    }
-
-    /**
-     * Unions physical images without imposing an argument-count ceiling.
-     * @param {number[][][][][]} images MultiPolygon images.
-     * @returns {number[][][][]} Unioned image.
-     */
-    static union(images) {
-        return GerberCircuitJsonPhysicalImage.#union(images)
-    }
-
-    /**
      * Resolves the generated image, including deprecated IPNEG reversal.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {number[][][][]} domain Finite board domain.
+     * @param {number[][][][]} image Composed file image.
+     * @param {{ image: number[][][][] }} domain Finite board domain.
      * @param {'negative' | 'positive' | undefined} imagePolarity Legacy image polarity.
      * @returns {number[][][][]} Generated image.
      */
-    static generatedImage(primitives, domain, imagePolarity) {
-        const image = GerberCircuitJsonCopperImageProjector.compose(primitives)
-        return imagePolarity === 'negative' && domain.length
-            ? polygonClipping.difference(domain, image)
+    static generatedImage(image, domain, imagePolarity) {
+        return imagePolarity === 'negative' && domain.image.length
+            ? GerberAreaOperation.difference(domain.image, image)
             : image
     }
 
     /**
-     * Resolves physical material for non-mask fabrication artwork.
-     * @param {Record<string, any>[]} primitives Native primitives.
-     * @param {number[][][][]} domain Finite board domain.
+     * Resolves the physical material of a layer from its generated image.
+     * @param {number[][][][]} image Generated image.
+     * @param {{ image: number[][][][], stencil: GerberAreaStencil }} domain Finite board domain.
      * @param {'negative' | 'positive'} filePolarity X2 material polarity.
-     * @param {'negative' | 'positive' | undefined} imagePolarity Legacy image polarity.
-     * @returns {number[][][][]} Physical material image.
+     * @returns {{ material: number[][][][], isWithin: boolean }} Material on the board and whether nothing of the image lies beside it.
      */
-    static material(primitives, domain, filePolarity, imagePolarity) {
-        const image = GerberCircuitJsonPhysicalImage.generatedImage(
-            primitives,
-            domain,
-            imagePolarity
-        )
-        if (!domain.length) return filePolarity === 'negative' ? [] : image
-        return filePolarity === 'negative'
-            ? polygonClipping.difference(domain, image)
-            : image.length
-              ? polygonClipping.intersection(image, domain)
-              : []
+    static material(image, domain, filePolarity) {
+        const isNegative = filePolarity === 'negative'
+        if (!domain.image.length) {
+            return { material: isNegative ? [] : image, isWithin: true }
+        }
+        if (isNegative) {
+            return {
+                material: GerberAreaOperation.difference(domain.image, image),
+                isWithin: true
+            }
+        }
+        const { inside, outside } = domain.stencil.split(image)
+        return { material: inside, isWithin: !outside.length }
     }
 
     /**
-     * Tests whether an image is already wholly inside the board domain.
-     * @param {number[][][][]} image Candidate image.
-     * @param {number[][][][]} domain Board domain.
-     * @returns {boolean} Whether clipping would preserve it exactly.
+     * Tells whether nothing of an image lies beside the board.
+     * @param {number[][][][]} image Image.
+     * @param {{ image: number[][][][], stencil: GerberAreaStencil }} domain Finite board domain.
+     * @returns {boolean} Whether clipping would leave it as it is.
      */
     static isWithin(image, domain) {
         return (
-            !image.length ||
-            !domain.length ||
-            polygonClipping.difference(image, domain).length === 0
+            !domain.image.length || !domain.stencil.split(image).outside.length
         )
+    }
+
+    /**
+     * Resolves solder-mask openings from a generated image.
+     * @param {number[][][][]} image Generated image.
+     * @param {{ image: number[][][][], stencil: GerberAreaStencil }} domain Finite board domain.
+     * @param {'negative' | 'positive' | null} filePolarity X2 material polarity.
+     * @returns {number[][][][]} Physical mask openings.
+     */
+    static maskOpenings(image, domain, filePolarity) {
+        if (!filePolarity) return image
+        const isNegative = filePolarity === 'negative'
+        if (!domain.image.length) return isNegative ? image : []
+        return isNegative
+            ? domain.stencil.split(image).inside
+            : GerberAreaOperation.difference(domain.image, image)
     }
 
     /**
@@ -197,25 +172,6 @@ export class GerberCircuitJsonPhysicalImage {
                 ]
             ]
         ]
-    }
-
-    /**
-     * Unions a bounded list in chunks.
-     * @param {number[][][][][]} images MultiPolygon images.
-     * @returns {number[][][][]} Unioned image.
-     */
-    static #union(images) {
-        let merged = []
-        const filtered = images.filter((image) => image.length)
-        for (let offset = 0; offset < filtered.length; offset += 256) {
-            const chunk = polygonClipping.union(
-                ...filtered.slice(offset, offset + 256)
-            )
-            merged = merged.length
-                ? polygonClipping.union(merged, chunk)
-                : chunk
-        }
-        return merged
     }
 }
 
