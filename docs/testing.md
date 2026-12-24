@@ -39,6 +39,10 @@ Reuse is tested for its results, not for its speed. The same images are computed
 with fresh and with used lists, settled edges with and without that knowledge,
 and macros and layers together and alone. Each pair has to agree exactly.
 
+Mask openings are looked up by place. Tests compare that lookup with a check of
+all openings and count how many openings it meets, which does not depend on the
+load of the computer.
+
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable
 0.1.21 baseline. It enforces both relative regression limits and absolute time

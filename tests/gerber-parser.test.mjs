@@ -47,6 +47,83 @@ test('GerberLayerRoleResolver exposes fabrication, archive, and layer metadata',
     })
 })
 
+test('GerberLayerRoleResolver follows the X2 file function before the name', () => {
+    const resolve = (fileName, statement) => {
+        const { role, side, isDrill } = GerberLayerRoleResolver.resolve(
+            fileName,
+            '%FSLAX46Y46*%\n%MOMM*%\n' + statement + '\n%ADD10C,0.2*%\n'
+        )
+        assert.equal(isDrill, false)
+        return role + ' ' + side
+    }
+
+    for (const [fileFunction, expected] of [
+        ['Copper,L1,Top', 'top-copper top'],
+        ['Copper,L4,Bot,Signal', 'bottom-copper bottom'],
+        ['Copper,L2,Inr,Plane', 'fabrication-layer both'],
+        ['Soldermask,Top', 'top-soldermask top'],
+        ['Soldermask,Bot,1', 'bottom-soldermask bottom'],
+        ['Paste,Top', 'top-paste top'],
+        ['Paste,Bot', 'bottom-paste bottom'],
+        ['Legend,Top,1', 'top-silkscreen top'],
+        ['Legend,Bot', 'bottom-silkscreen bottom'],
+        ['Profile,NP', 'board-outline both'],
+        // Other functions only tell the side.
+        ['Glue,Bot', 'fabrication-layer bottom'],
+        ['AssemblyDrawing,Top', 'fabrication-layer top'],
+        ['Other,User', 'fabrication-layer both']
+    ]) {
+        for (const statement of [
+            `%TF.FileFunction,${fileFunction}*%`,
+            `G04 #@! TF.FileFunction,${fileFunction}*`
+        ]) {
+            assert.equal(resolve('artwork.gbr', statement), expected, statement)
+        }
+    }
+
+    assert.equal(
+        resolve('board-F_Cu.gtl', '%TF.FileFunction,Paste,Bot*%'),
+        'bottom-paste bottom'
+    )
+    assert.equal(
+        resolve('board-F_Cu.gtl', '%TF.FileFunction,Copper,L2,Inr*%'),
+        'fabrication-layer both'
+    )
+    // Without a known function, the name decides as before.
+    for (const statement of ['', '%TF.FileFunction,Other,Mechanical*%']) {
+        assert.equal(resolve('board-F_Cu.gtl', statement), 'top-copper top')
+        assert.equal(resolve('board.gko', statement), 'board-outline both')
+    }
+})
+
+test('GerberLayerRoleResolver keeps drill files that state a file function', () => {
+    for (const [fileName, fileFunction, role] of [
+        ['board-PTH.drl', 'Plated,1,2,PTH', 'plated-drill'],
+        ['board-NPTH.drl', 'NonPlated,1,2,NPTH', 'nonplated-drill'],
+        ['board.txt', 'MixedPlating,1,2', 'plated-drill']
+    ]) {
+        const layer = GerberParser.parseArrayBuffer(
+            fileName,
+            bytes(
+                [
+                    'M48',
+                    `; #@! TF.FileFunction,${fileFunction}`,
+                    'METRIC',
+                    'T1C0.800',
+                    '%',
+                    'T1',
+                    'X1.0Y2.0',
+                    'M30'
+                ].join('\n')
+            )
+        ).pcb.fabrication.layers[0]
+
+        assert.equal(layer.role, role)
+        assert.equal(layer.side, 'both')
+        assert.equal(layer.drills.length, 1)
+    }
+})
+
 test('GerberParser.fromLayers preserves the complete public document shape', () => {
     const parsed = GerberParser.parseArrayBuffer(
         'source.gtl',

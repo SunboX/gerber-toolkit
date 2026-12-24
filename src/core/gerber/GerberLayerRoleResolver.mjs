@@ -13,17 +13,81 @@ const EXTENSION_ROLES = new Map([
     ['xln', ['plated-drill', 'both']]
 ])
 
+/** Artwork of one board side by the X2 file function that names it. */
+const FILE_FUNCTION_ARTWORK = new Map([
+    ['copper', 'copper'],
+    ['legend', 'silkscreen'],
+    ['paste', 'paste'],
+    ['soldermask', 'soldermask']
+])
+
 /**
- * Resolves fabrication source file roles from common naming conventions.
+ * Resolves fabrication source file roles from the X2 file function that a file
+ * states about itself, and otherwise from common naming conventions.
  */
 export class GerberLayerRoleResolver {
     /**
-     * Resolves source-layer metadata for one file name.
+     * Resolves source-layer metadata for one file.
      * @param {string} fileName Source file name.
-     * @param {string} [contentText] Optional source text for ambiguous names.
+     * @param {string} [contentText] Optional source text, which can state the file function.
      * @returns {{ role: string, side: string, isDrill: boolean, isDocumentation: boolean, plated: boolean }}
      */
     static resolve(fileName, contentText = '') {
+        const stated = GerberLayerRoleResolver.#statedLayer(contentText)
+        if (stated.role) {
+            return GerberLayerRoleResolver.#metadata(
+                stated.role,
+                stated.side,
+                false,
+                false,
+                false
+            )
+        }
+
+        const named = GerberLayerRoleResolver.#resolveName(
+            fileName,
+            contentText
+        )
+        // Glue, assembly drawings, and the like belong to a side as well.
+        return named.role === 'fabrication-layer'
+            ? { ...named, side: stated.side }
+            : named
+    }
+
+    /**
+     * Reads the X2 file function. Files in older formats state it in a comment.
+     * @param {string} contentText Source text.
+     * @returns {{ role: string, side: 'top' | 'bottom' | 'both' }} Role, which is empty for functions that name no layer of the board, and side.
+     */
+    static #statedLayer(contentText) {
+        const [, value = ''] =
+            /TF\.FileFunction,([^*%\r\n]*)/u.exec(contentText) || []
+        const [name, ...fields] = value
+            .toLowerCase()
+            .split(',')
+            .map((field) => field.trim())
+        const side = fields.includes('top')
+            ? 'top'
+            : fields.includes('bot')
+              ? 'bottom'
+              : 'both'
+        if (name === 'profile') return { role: 'board-outline', side: 'both' }
+
+        const artwork = FILE_FUNCTION_ARTWORK.get(name)
+        if (artwork && side !== 'both') {
+            return { role: side + '-' + artwork, side }
+        }
+        // Copper between both sides has no role of its own.
+        return { role: name === 'copper' ? 'fabrication-layer' : '', side }
+    }
+
+    /**
+     * Resolves source-layer metadata from one file name.
+     * @param {string} fileName Source file name.
+     * @param {string} contentText Source text for ambiguous names.
+     * @returns {{ role: string, side: string, isDrill: boolean, isDocumentation: boolean, plated: boolean }}
+     */
+    static #resolveName(fileName, contentText) {
         const normalized = GerberLayerRoleResolver.#baseName(fileName)
         const lower = normalized.toLowerCase()
         const extension = lower.split('.').pop() || ''

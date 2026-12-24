@@ -1,4 +1,4 @@
-const CONTAINMENT_TOLERANCE_MM = 0.0127
+import { GerberMaskOpeningIndex } from './GerberMaskOpeningIndex.mjs'
 
 /**
  * Classifies Gerber copper primitives against same-side solder-mask apertures.
@@ -7,9 +7,10 @@ export class GerberMaskOpeningClassifier {
     /**
      * Builds a primitive lookup for copper that is opened by solder mask.
      * @param {object[]} layers Source fabrication layers.
+     * @param {object[]} [drawnLayers] Layers whose copper is looked up.
      * @returns {{ solderMaskOpeningPrimitives: WeakSet<object>, solderMaskSides: Set<string> }}
      */
-    static build(layers) {
+    static build(layers, drawnLayers = layers) {
         const openings = GerberMaskOpeningClassifier.#buildOpenings(layers)
         const solderMaskSides = new Set(
             openings.flatMap((opening) =>
@@ -18,40 +19,29 @@ export class GerberMaskOpeningClassifier {
         )
         const solderMaskOpeningPrimitives = new WeakSet()
 
-        for (const layer of layers || []) {
+        for (const layer of drawnLayers || []) {
             if (!GerberMaskOpeningClassifier.#isCopperLayer(layer)) {
                 continue
             }
 
             const side = GerberMaskOpeningClassifier.#layerSide(layer)
-            if (
-                !GerberMaskOpeningClassifier.hasSolderMaskForSide(
-                    solderMaskSides,
-                    side
-                )
-            ) {
-                continue
-            }
+            const index = new GerberMaskOpeningIndex(
+                openings
+                    .filter((opening) =>
+                        GerberMaskOpeningClassifier.#sidesMatch(
+                            opening.side,
+                            side
+                        )
+                    )
+                    .map((opening) => opening.bounds)
+            )
 
             for (const primitive of GerberMaskOpeningClassifier.#flattenPrimitives(
                 layer.primitives
             )) {
                 const bounds =
                     GerberMaskOpeningClassifier.#primitiveBounds(primitive)
-                if (
-                    bounds &&
-                    openings.some(
-                        (opening) =>
-                            GerberMaskOpeningClassifier.#sidesMatch(
-                                opening.side,
-                                side
-                            ) &&
-                            GerberMaskOpeningClassifier.#contains(
-                                opening.bounds,
-                                bounds
-                            )
-                    )
-                ) {
+                if (bounds && index.holds(bounds)) {
                     solderMaskOpeningPrimitives.add(primitive)
                 }
             }
@@ -312,21 +302,6 @@ export class GerberMaskOpeningClassifier {
             maxX: bounds.maxX + safePadding,
             maxY: bounds.maxY + safePadding
         }
-    }
-
-    /**
-     * Checks whether one opening fully contains one copper primitive.
-     * @param {object} outer Opening bounds.
-     * @param {object} inner Copper bounds.
-     * @returns {boolean}
-     */
-    static #contains(outer, inner) {
-        return (
-            inner.minX >= outer.minX - CONTAINMENT_TOLERANCE_MM &&
-            inner.minY >= outer.minY - CONTAINMENT_TOLERANCE_MM &&
-            inner.maxX <= outer.maxX + CONTAINMENT_TOLERANCE_MM &&
-            inner.maxY <= outer.maxY + CONTAINMENT_TOLERANCE_MM
-        )
     }
 
     /**

@@ -79,6 +79,12 @@ copper, legend, and mask openings came out too short. See the
 Version 0.4.8 computes the areas of a layer in less than half of the time, with
 the same results. See the [0.4.8 release notes](docs/release-notes-v0.4.8.md).
 
+Version 0.4.9 takes the role and the side of a layer from the X2 file function
+that a file states about itself. Boards are drawn even when the names of their
+files tell nothing about the layers, and paste files such as `board-F_Paste.gbr`
+belong to their side. Large boards are drawn many times faster. See the
+[0.4.9 release notes](docs/release-notes-v0.4.9.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -187,6 +193,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.9 release notes](docs/release-notes-v0.4.9.md)
 - [0.4.8 release notes](docs/release-notes-v0.4.8.md)
 - [0.4.7 release notes](docs/release-notes-v0.4.7.md)
 - [0.4.6 release notes](docs/release-notes-v0.4.6.md)

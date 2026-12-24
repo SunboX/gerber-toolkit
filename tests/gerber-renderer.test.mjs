@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { GerberParser } from '../src/legacy-parser.mjs'
 import {
     GerberPcbSvgRenderer,
     PcbInteractionIndex,
@@ -429,6 +430,58 @@ test('GerberPcbSvgRenderer masks clear-polarity layer regions', () => {
     )
     assert.match(markup, /<g class="gerber-clear-mask">/)
     assert.match(markup, /<g mask="url\(#gerber-clear-mask-top-silk\)">/)
+})
+
+test('GerberPcbSvgRenderer draws boards whose file names tell nothing', () => {
+    const pad = ['X2000000Y2000000D03*']
+    const line = ['X1000000Y1000000D02*', 'X3000000Y1000000D01*']
+    const document = GerberParser.fromLayers(
+        'artwork',
+        [
+            ['Copper,L1,Top', pad],
+            ['Copper,L2,Bot', pad],
+            ['Soldermask,Top', pad],
+            ['Paste,Top', pad],
+            ['Legend,Top', line],
+            ['Legend,Bot', line],
+            ['Profile,NP', line]
+        ].map(
+            ([fileFunction, commands], index) =>
+                GerberParser.parseArrayBuffer(
+                    `artwork-${index}.gbr`,
+                    new TextEncoder().encode(
+                        [
+                            '%FSLAX46Y46*%',
+                            '%MOMM*%',
+                            `%TF.FileFunction,${fileFunction}*%`,
+                            '%ADD10C,0.5*%',
+                            'D10*',
+                            ...commands,
+                            'M02*'
+                        ].join('\n')
+                    )
+                ).pcb.fabrication.layers[0]
+        )
+    )
+    const drawnRoles = (side) =>
+        [
+            ...GerberPcbSvgRenderer.render(document, { side }).matchAll(
+                /class="gerber-layer gerber-role-([a-z-]+)/gu
+            )
+        ].map(([, role]) => role)
+
+    assert.deepEqual(drawnRoles('top'), [
+        'board-outline',
+        'bottom-copper',
+        'top-copper',
+        'top-silkscreen'
+    ])
+    assert.deepEqual(drawnRoles('bottom'), [
+        'board-outline',
+        'top-copper',
+        'bottom-copper',
+        'bottom-silkscreen'
+    ])
 })
 
 test('GerberPcbSvgRenderer renders one separated source layer', () => {

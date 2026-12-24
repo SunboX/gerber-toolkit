@@ -114,7 +114,7 @@ export class GerberPcbLayerViewModel {
 
         return {
             smallPlatedDrillCenters,
-            ...GerberMaskOpeningClassifier.build(sourceLayers)
+            ...GerberMaskOpeningClassifier.build(sourceLayers, layers)
         }
     }
 

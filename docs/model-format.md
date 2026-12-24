@@ -124,3 +124,23 @@ geometry retains its authored surface opening.
 `ProjectLoader` returns `ecad-toolkit.project.v1`. Its `documents` contain the
 same document envelopes, and `assets` contains decoded or metadata-only attached
 and companion files. Archive member paths are normalized before extraction.
+
+## Native layers
+
+Every native layer has a `role` and a `side`. Both follow the X2 file function
+where a file states one, as an attribute (`%TF.FileFunction,Paste,Top*%`) or as a
+comment (`G04 #@! TF.FileFunction,Paste,Top*`):
+
+| File function    | `role`                                | `side`            |
+| ---------------- | ------------------------------------- | ----------------- |
+| `Copper,Ln,Top`  | `top-copper`                          | `top`             |
+| `Copper,Ln,Bot`  | `bottom-copper`                       | `bottom`          |
+| `Copper,Ln,Inr`  | `fabrication-layer`                   | `both`            |
+| `Soldermask,Top` | `top-soldermask`, `bottom-soldermask` | `top` or `bottom` |
+| `Paste,Top`      | `top-paste`, `bottom-paste`           | `top` or `bottom` |
+| `Legend,Top`     | `top-silkscreen`, `bottom-silkscreen` | `top` or `bottom` |
+| `Profile`        | `board-outline`                       | `both`            |
+
+Other functions, such as `Glue,Top` or `AssemblyDrawing,Bot`, only tell the side
+of a `fabrication-layer`. Without a file function, the file name and its
+extension decide. Excellon files are recognized by their name and content.
