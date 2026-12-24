@@ -22,7 +22,7 @@ const STRUCTURAL_CHECKSUMS = Object.freeze({
     baselineClone:
         'e05b9b3e9a29eb3b0bd40d4c3a42f805779eea699f6555fc708450df38f18acf',
     currentClone:
-        'a02f0bb282dfc7c7f1d686e6d2c4e24b6882db271ab6a258110f4ccb7026fced',
+        '00de99d2b40a03a37926fa2507a775436d137f6fe9e4abc7b283575b5566e040',
     baselineSmallParse:
         '93c6eea8c928ebb92e72a03237866c5dac70a36ad2d341c7db948a450b2ce5f6',
     currentSmallParse:

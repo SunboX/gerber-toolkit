@@ -1,3 +1,5 @@
+import { WorkProgress } from 'circuitjson-toolkit/parser'
+
 import { GerberApertureBuilder } from './GerberApertureBuilder.mjs'
 import { GerberApertureMacro } from './GerberApertureMacro.mjs'
 import { GerberArcCenterResolver } from './GerberArcCenterResolver.mjs'
@@ -81,7 +83,9 @@ export class GerberParser {
         const state = GerberParser.#initialGerberState()
         const commands = GerberCommandReader.read(text)
 
-        for (const command of commands) {
+        let stop = 0
+        for (const [index, command] of commands.entries()) {
+            if (index >= stop) stop = WorkProgress.at(index, commands.length)
             GerberParser.#applyGerberCommand(command, state)
         }
 

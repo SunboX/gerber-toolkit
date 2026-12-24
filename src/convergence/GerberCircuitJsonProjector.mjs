@@ -1,3 +1,5 @@
+import { WorkProgress } from 'circuitjson-toolkit/parser'
+
 import { GerberAreaMemory } from '../core/area/GerberAreaMemory.mjs'
 import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
 import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
@@ -12,6 +14,10 @@ import { GerberCircuitJsonOutlineProjector } from './GerberCircuitJsonOutlinePro
 import { GerberCircuitJsonOwnershipIndex } from './GerberCircuitJsonOwnershipIndex.mjs'
 import { GerberCircuitJsonPhysicalImage } from './GerberCircuitJsonPhysicalImage.mjs'
 import { GerberCircuitJsonSolderMaskProjector } from './GerberCircuitJsonSolderMaskProjector.mjs'
+
+/** Shares of the time that is over before the layers are projected. */
+const OWNER_SHARE = 0.15
+const MASK_SHARE = 0.15
 
 /** Projects standards-representable fabrication geometry into CircuitJSON. */
 export class GerberCircuitJsonProjector {
@@ -40,7 +46,9 @@ export class GerberCircuitJsonProjector {
             ? document.pcb.fabrication.layers
             : []
         const profile = GerberCircuitJsonOutlineProjector.project(layers)
-        const ownership = GerberCircuitJsonOwnershipIndex.build(layers)
+        const ownership = WorkProgress.part(OWNER_SHARE, () =>
+            GerberCircuitJsonOwnershipIndex.build(layers)
+        )
         document.diagnostics ||= []
         document.diagnostics.push(...ownership.diagnostics)
         const reports = layers.map(
@@ -71,11 +79,13 @@ export class GerberCircuitJsonProjector {
             })
         }
         const images = new GerberCircuitJsonLayerImages(layers)
-        const masks = GerberCircuitJsonProjector.#maskImages(
-            layers,
-            domain,
-            reports,
-            images
+        const masks = WorkProgress.part(MASK_SHARE, () =>
+            GerberCircuitJsonProjector.#maskImages(
+                layers,
+                domain,
+                reports,
+                images
+            )
         )
         const model = [
             ...GerberCircuitJsonProjector.#boards(
@@ -86,25 +96,47 @@ export class GerberCircuitJsonProjector {
             ...profile.cutouts,
             ...ownership.rows
         ]
-        for (let layerIndex = 0; layerIndex < layers.length; layerIndex += 1) {
-            const rows = GerberCircuitJsonProjector.#layer(
-                layers[layerIndex],
-                layerIndex,
-                {
-                    domain,
-                    images,
-                    masks,
-                    ownership,
-                    report: reports[layerIndex]
-                }
-            )
-            // A layer can have more rows than one call takes arguments.
-            for (const row of rows) model.push(row)
-        }
+        WorkProgress.part(1, () =>
+            GerberCircuitJsonProjector.#layers(layers, model, reports, {
+                domain,
+                images,
+                masks,
+                ownership
+            })
+        )
         for (const report of reports) {
             document.diagnostics.push(...report.diagnostics())
         }
         return model
+    }
+
+    /**
+     * Projects all layers, one after the other.
+     * @param {Record<string, any>[]} layers Native layers.
+     * @param {Record<string, any>[]} model List that takes the rows.
+     * @param {GerberCircuitJsonLayerReport[]} reports Report of every layer.
+     * @param {Record<string, any>} context Board domain, composed images, mask openings, and ownership.
+     * @returns {void}
+     */
+    static #layers(layers, model, reports, context) {
+        const sizes = layers.map(
+            (layer) =>
+                1 +
+                GerberCircuitJsonProjector.#primitives(layer).length +
+                (layer?.drills?.length || 0)
+        )
+        const size = sizes.reduce((sum, value) => sum + value, 0)
+
+        for (const [layerIndex, layer] of layers.entries()) {
+            const rows = WorkProgress.part(sizes[layerIndex] / size, () =>
+                GerberCircuitJsonProjector.#layer(layer, layerIndex, {
+                    ...context,
+                    report: reports[layerIndex]
+                })
+            )
+            // A layer can have more rows than one call takes arguments.
+            for (const row of rows) model.push(row)
+        }
     }
 
     /**

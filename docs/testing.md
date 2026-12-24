@@ -51,6 +51,11 @@ Drill files in the Excellon and the Gerber format have to give the same holes,
 drawings, scenes, and models. Clicks are tested with hidden layers and kinds of
 objects, beside slanted lines, and inside rings.
 
+Progress is tested with an invented package, as files and as an archive, on a clock
+that gives a row for every report. The files come one after the other and then the
+board, the work never goes back, no single step is a large part of it, and a listener
+does not change the result.
+
 Mask openings are looked up by place. Tests compare that lookup with a check of
 all openings and count how many openings it meets, which does not depend on the
 load of the computer.
@@ -68,5 +73,5 @@ committed.
 The published runtime is held below a 900 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
 130 kB of source, the browser-safe ordered polygon compositor, and the shared
-CircuitJSON convergence surface; tests, benchmark fixtures, scripts, and frozen
-development baselines remain excluded from the tarball.
+CircuitJSON convergence surface; tests, benchmark fixtures, scripts, development
+plans, and frozen development baselines remain excluded from the tarball.

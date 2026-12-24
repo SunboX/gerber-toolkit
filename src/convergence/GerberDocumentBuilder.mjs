@@ -1,8 +1,15 @@
-import { DocumentResult, ToolkitAsset } from 'circuitjson-toolkit/parser'
+import {
+    DocumentResult,
+    ToolkitAsset,
+    WorkProgress
+} from 'circuitjson-toolkit/parser'
 
 import { GerberParser } from '../core/gerber/GerberParser.mjs'
 import { GerberCircuitJsonProjector } from './GerberCircuitJsonProjector.mjs'
 import { ParserInput } from './ParserInput.mjs'
+
+/** Share of the time in which the layers become CircuitJSON elements. */
+const PROJECT_SHARE = 0.7
 
 /** Converts native Gerber parses into canonical CircuitJSON envelopes. */
 export class GerberDocumentBuilder {
@@ -43,7 +50,34 @@ export class GerberDocumentBuilder {
      * @returns {Record<string, any>} Canonical document.
      */
     static fromNative(native, fileName, normalized) {
-        const model = GerberCircuitJsonProjector.project(native)
+        const model = WorkProgress.part(
+            PROJECT_SHARE,
+            () => GerberCircuitJsonProjector.project(native),
+            'adapt'
+        )
+
+        return WorkProgress.part(
+            1,
+            () =>
+                GerberDocumentBuilder.#document(
+                    native,
+                    model,
+                    fileName,
+                    normalized
+                ),
+            'validate'
+        )
+    }
+
+    /**
+     * Puts the canonical document together and checks it.
+     * @param {Record<string, any>} native Native document.
+     * @param {Record<string, any>[]} model CircuitJSON elements.
+     * @param {string} fileName Source label.
+     * @param {Record<string, any>} normalized Normalized request.
+     * @returns {Record<string, any>} Canonical document.
+     */
+    static #document(native, model, fileName, normalized) {
         const extension = GerberDocumentBuilder.#extension(
             native,
             normalized.options

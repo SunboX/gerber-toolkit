@@ -1,6 +1,6 @@
 {
     "name": "gerber-toolkit",
-    "version": "0.4.11",
+    "version": "0.4.12",
     "description": "Gerber and Excellon fabrication parsing and deterministic SVG rendering utilities",
     "repository": {
         "type": "git",
@@ -41,6 +41,8 @@
     "files": [
         "src",
         "docs",
+        "!docs/superpowers",
+        "!docs/superpowers/**",
         "spec/*.md",
         "LICENSE",
         "LICENSES",
@@ -60,7 +62,7 @@
         "benchmark": "node --expose-gc scripts/run-benchmarks.mjs --compare benchmarks/baseline-v0.1.21.json"
     },
     "dependencies": {
-        "circuitjson-toolkit": "^1.4.1",
+        "circuitjson-toolkit": "^1.4.32",
         "fflate": "^0.8.2"
     },
     "devDependencies": {

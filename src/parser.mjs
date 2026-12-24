@@ -9,5 +9,6 @@ export {
     TOOLKIT_WORKER_PROTOCOL,
     ToolkitWorkerProtocol
 } from 'circuitjson-toolkit/parser'
+export { WorkProgress } from 'circuitjson-toolkit/parser'
 
 export { Parser } from './convergence/Parser.mjs'

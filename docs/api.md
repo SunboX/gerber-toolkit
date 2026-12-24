@@ -126,6 +126,31 @@ characters. `supports()` unpacks no more than that start.
 `ProjectLoader.tryLoad()` returns a discriminated result and
 `ProjectLoader.supports()` returns a non-throwing boolean.
 
+### Progress within a package
+
+With `documentProgress: true`, `loadAsync()` also tells how far it is inside of a
+file and of the board that all files form, so a progress bar keeps moving while a
+single large layer is read:
+
+```js
+await ProjectLoader.loadAsync(entries, {
+    documentProgress: true,
+    onProgress: ({ detail, document, work }) => {
+        if (work) show(detail, document?.phase, work.completed / work.total)
+    }
+})
+```
+
+First every file is read. `detail` names it, and `document.phase` is `decode`. Then
+all of them become one board, which `detail` names from there on. Its CircuitJSON
+elements are made in the phase `adapt`, and its document is put together, checked,
+and frozen in the phase `validate`.
+
+`work` holds the work of the whole package in the milliseconds that it usually
+takes. A file counts by its size, one of an archive by its unpacked size. The fields
+are the same for all source formats, see
+[Progress of a load](https://github.com/SunboX/circuitjson-toolkit/blob/main/docs/progress.md).
+
 ## Package layout
 
 | Subpath                                    | Purpose                                                                 |

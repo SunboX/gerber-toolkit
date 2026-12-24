@@ -22,6 +22,8 @@ extensions.
   native renderer draws.
 - Common immutable envelopes, assets, diagnostics, errors, progress,
   cancellation, archive limits, workers, and capability discovery.
+- Progress by the usual loading time, within each file and within the board that all
+  files form.
 - Shared CircuitJSON rendering, interaction, query, manufacturing, simulation,
   and 3D scene services.
 - Exact 0.1.21 native parser/rendering/scene compatibility at `/extensions`.

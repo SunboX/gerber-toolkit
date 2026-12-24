@@ -2,7 +2,8 @@ import {
     ToolkitAsset,
     ToolkitDiagnostic,
     ToolkitError,
-    ToolkitProgress
+    ToolkitProgress,
+    WorkProgress
 } from 'circuitjson-toolkit/parser'
 import {
     ArchiveEntryPath,
@@ -14,6 +15,7 @@ import { GerberFabricationText } from '../core/gerber/GerberFabricationText.mjs'
 import { GerberParser } from '../core/gerber/GerberParser.mjs'
 import { GerberDocumentBuilder } from './GerberDocumentBuilder.mjs'
 import { GerberAsyncInputOwnership } from './GerberAsyncInputOwnership.mjs'
+import { GerberLoadEstimate } from './GerberLoadEstimate.mjs'
 import { GerberWorkerClient } from './GerberWorkerClient.mjs'
 import { GerberProjectArchive } from './GerberProjectArchive.mjs'
 import { Parser } from './Parser.mjs'
@@ -159,13 +161,18 @@ export class ProjectLoader {
         } catch (error) {
             throw ProjectLoader.#inputError(error)
         }
+        const steps = GerberLoadEstimate.progress(
+            classified.candidates,
+            normalized
+        )
         progress = ProjectLoader.#progress(
             normalized,
             {
                 stage: 'project',
                 completed: 0,
                 total: classified.candidates.length,
-                message: 'Loading Gerber project entries.'
+                message: 'Loading Gerber project entries.',
+                work: steps.work
             },
             progress
         )
@@ -173,10 +180,12 @@ export class ProjectLoader {
         for (let index = 0; index < classified.candidates.length; index += 1) {
             await ProjectLoader.#yieldTurn()
             ProjectLoader.#assertNotCancelled(normalized.signal)
-            ProjectLoader.#parseCandidate(
-                classified.candidates[index],
-                normalized,
-                state
+            steps.read(index, () =>
+                ProjectLoader.#parseCandidate(
+                    classified.candidates[index],
+                    normalized,
+                    state
+                )
             )
             progress = ProjectLoader.#progress(
                 normalized,
@@ -185,16 +194,15 @@ export class ProjectLoader {
                     completed: index + 1,
                     total: classified.candidates.length,
                     detail: classified.candidates[index].name,
-                    message: 'Loaded Gerber project entry.'
+                    message: 'Loaded Gerber project entry.',
+                    work: steps.work
                 },
                 progress
             )
         }
-        const project = ProjectLoader.#finish(
-            classified,
-            normalized,
-            entries,
-            state
+        const project = steps.finish(
+            () => ProjectLoader.#finish(classified, normalized, entries, state),
+            ProjectLoader.#documentName(classified)
         )
         ProjectLoader.#progress(
             normalized,
@@ -273,6 +281,7 @@ export class ProjectLoader {
             }
             return {
                 ...normalized,
+                documentProgress: fields.documentProgress === true,
                 archiveLimits: ArchiveLimits.normalize(fields.archiveLimits)
             }
         } catch (error) {
@@ -594,9 +603,14 @@ export class ProjectLoader {
     static #parseCandidate(entry, options, state) {
         ProjectLoader.#assertNotCancelled(options.signal)
         try {
-            const native = GerberParser.parseArrayBuffer(
-                entry.name,
-                GerberProjectArchive.read(entry)
+            const native = WorkProgress.part(
+                1,
+                () =>
+                    GerberParser.parseArrayBuffer(
+                        entry.name,
+                        GerberProjectArchive.read(entry)
+                    ),
+                'decode'
             )
             state.successfulCandidateCount += 1
             state.layers.push(...(native.pcb?.fabrication?.layers || []))

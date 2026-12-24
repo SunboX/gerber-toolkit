@@ -1,9 +1,12 @@
 import { Inflate, inflateSync } from 'fflate'
-import { ToolkitError } from 'circuitjson-toolkit/parser'
+import { ToolkitError, WorkProgress } from 'circuitjson-toolkit/parser'
 import {
     ArchiveEntryPath,
     ZipArchiveInspector
 } from 'circuitjson-toolkit/project'
+
+/** Share of the time that a file takes to be unpacked. */
+const UNPACK_SHARE = 0.2
 
 const DEFLATED = 8
 const INFLATE_STEP = 1024
@@ -68,7 +71,19 @@ export class GerberProjectArchive {
      * @returns {Uint8Array} File bytes.
      */
     static read(entry) {
-        if (!entry.packed) return entry.bytes
+        return entry.packed
+            ? WorkProgress.part(UNPACK_SHARE, () =>
+                  GerberProjectArchive.#unpacked(entry)
+              )
+            : entry.bytes
+    }
+
+    /**
+     * Unpacks a file.
+     * @param {Record<string, any>} entry Project entry that still lies in its archive.
+     * @returns {Uint8Array} File bytes.
+     */
+    static #unpacked(entry) {
         const { member } = entry.packed
         const payload = GerberProjectArchive.#payload(entry)
         try {
