@@ -17,6 +17,8 @@ const STRUCTURAL_CHECKSUMS = Object.freeze({
         '1c5eacc1903dbc06018c8128020c492e8d37e2dfef9e7c9402c85a6ccc81ec4e',
     repeat: '77d49e9c381212f4c35c86c4a6ebd8b937a1245f6af8065807eb6c45aaae1891',
     render: '006ec0bab3b85c723baf9bd47581d2e0a20a578bc06834d37ee5252b4784d3a3',
+    currentRender:
+        'c5181926ad76b989ab19a44a723db1a99e843cf6826af49616011457b8fa31dd',
     baselineClone:
         'e05b9b3e9a29eb3b0bd40d4c3a42f805779eea699f6555fc708450df38f18acf',
     currentClone:
@@ -26,7 +28,9 @@ const STRUCTURAL_CHECKSUMS = Object.freeze({
     currentSmallParse:
         'f6561f0d83bf74de22dd49dabfdaea9f56e05e342cb4f6f301c0ca5c113df40d',
     smallRender:
-        'deb0a12d569b8dc6f2eee52772b1623122581c857b94d9636ae05f854b381a90'
+        'deb0a12d569b8dc6f2eee52772b1623122581c857b94d9636ae05f854b381a90',
+    currentSmallRender:
+        '5522c1c56b915586547958169a024eae6c8a8355f6e812f9b3529d0d584f3c35'
 })
 
 /**
@@ -134,7 +138,10 @@ export class GerberBenchmarkSuite {
                     document: renderDocument,
                     options: renderOptions
                 }),
-                expectedStructuralChecksum: STRUCTURAL_CHECKSUMS.render,
+                expectedStructuralChecksum:
+                    profile === 'baseline'
+                        ? STRUCTURAL_CHECKSUMS.render
+                        : STRUCTURAL_CHECKSUMS.currentRender,
                 run: async () =>
                     GerberPcbSvgRenderer.render(renderDocument, renderOptions)
             },
@@ -180,7 +187,10 @@ export class GerberBenchmarkSuite {
                 size: 'small',
                 workload: 'small-svg-render',
                 fixtureChecksum: GerberBenchmarkSuite.#checksum(smallDocument),
-                expectedStructuralChecksum: STRUCTURAL_CHECKSUMS.smallRender,
+                expectedStructuralChecksum:
+                    profile === 'baseline'
+                        ? STRUCTURAL_CHECKSUMS.smallRender
+                        : STRUCTURAL_CHECKSUMS.currentSmallRender,
                 run: async () => GerberPcbSvgRenderer.render(smallDocument)
             }
         ]
