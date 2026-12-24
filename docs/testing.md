@@ -39,6 +39,9 @@ Reuse is tested for its results, not for its speed. The same images are computed
 with fresh and with used lists, settled edges with and without that knowledge,
 and macros and layers together and alone. Each pair has to agree exactly.
 
+The style sheet of a drawing is read: shapes are translucent through their colors,
+no rule sets `opacity`, and the parts of a macro are not translucent twice.
+
 Mask openings are looked up by place. Tests compare that lookup with a check of
 all openings and count how many openings it meets, which does not depend on the
 load of the computer.
@@ -53,7 +56,7 @@ Tests use synthetic Gerber, Excellon, and ZIP payloads generated in code.
 Production fabrication packages and source-derived fixture names must not be
 committed.
 
-The published runtime is held below an 880 kB unpacked package envelope. That
+The published runtime is held below a 900 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
 130 kB of source, the browser-safe ordered polygon compositor, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, and frozen

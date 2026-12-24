@@ -85,6 +85,10 @@ files tell nothing about the layers, and paste files such as `board-F_Paste.gbr`
 belong to their side. Large boards are drawn many times faster. See the
 [0.4.9 release notes](docs/release-notes-v0.4.9.md).
 
+Version 0.4.10 makes shapes translucent through their colors instead of `opacity`,
+so browsers paint drawings of boards many times faster. See the
+[0.4.10 release notes](docs/release-notes-v0.4.10.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -193,6 +197,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.10 release notes](docs/release-notes-v0.4.10.md)
 - [0.4.9 release notes](docs/release-notes-v0.4.9.md)
 - [0.4.8 release notes](docs/release-notes-v0.4.8.md)
 - [0.4.7 release notes](docs/release-notes-v0.4.7.md)
