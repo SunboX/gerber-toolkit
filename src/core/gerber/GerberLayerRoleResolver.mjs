@@ -21,6 +21,14 @@ const FILE_FUNCTION_ARTWORK = new Map([
     ['soldermask', 'soldermask']
 ])
 
+/** Layers without a side by the X2 file function that names them. */
+const FILE_FUNCTION_LAYERS = new Map([
+    ['profile', { role: 'board-outline' }],
+    ['plated', { role: 'plated-drill', isDrill: true, plated: true }],
+    ['nonplated', { role: 'nonplated-drill', isDrill: true }],
+    ['drillmap', { role: 'drill-map', isDocumentation: true }]
+])
+
 /**
  * Resolves fabrication source file roles from the X2 file function that a file
  * states about itself, and otherwise from common naming conventions.
@@ -38,9 +46,9 @@ export class GerberLayerRoleResolver {
             return GerberLayerRoleResolver.#metadata(
                 stated.role,
                 stated.side,
-                false,
-                false,
-                false
+                Boolean(stated.isDrill),
+                Boolean(stated.isDocumentation),
+                Boolean(stated.plated)
             )
         }
 
@@ -57,7 +65,7 @@ export class GerberLayerRoleResolver {
     /**
      * Reads the X2 file function. Files in older formats state it in a comment.
      * @param {string} contentText Source text.
-     * @returns {{ role: string, side: 'top' | 'bottom' | 'both' }} Role, which is empty for functions that name no layer of the board, and side.
+     * @returns {{ role: string, side: 'top' | 'bottom' | 'both', isDrill?: boolean, isDocumentation?: boolean, plated?: boolean }} Role, which is empty for functions that name no layer of the board, side, and what the file holds.
      */
     static #statedLayer(contentText) {
         const [, value = ''] =
@@ -71,7 +79,8 @@ export class GerberLayerRoleResolver {
             : fields.includes('bot')
               ? 'bottom'
               : 'both'
-        if (name === 'profile') return { role: 'board-outline', side: 'both' }
+        const layer = FILE_FUNCTION_LAYERS.get(name)
+        if (layer) return { ...layer, side: 'both' }
 
         const artwork = FILE_FUNCTION_ARTWORK.get(name)
         if (artwork && side !== 'both') {

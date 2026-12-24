@@ -188,16 +188,16 @@ export class GerberPrimitiveBuilder {
      */
     static #appendInstance(state, primitive) {
         state.primitives.push(primitive)
-        GerberPrimitiveBuilder.#includeBounds(state.bounds, primitive)
+        GerberPrimitiveBuilder.includeBounds(state.bounds, primitive)
     }
 
     /**
-     * Includes one primitive in layer bounds.
+     * Includes one positioned primitive in bounds.
      * @param {object} bounds Bounds accumulator.
      * @param {object} primitive Primitive.
      * @returns {void}
      */
-    static #includeBounds(bounds, primitive) {
+    static includeBounds(bounds, primitive) {
         if (primitive.type === 'line') {
             bounds.includeSegment(
                 primitive.x1,
@@ -263,13 +263,13 @@ export class GerberPrimitiveBuilder {
                     { x: child.x2, y: child.y2 },
                     child.rotation
                 )
-                const start = GerberPrimitiveBuilder.#transformPoint(
+                const start = GerberPrimitiveBuilder.transformPoint(
                     childStart,
                     primitive.transform,
                     primitive.x,
                     primitive.y
                 )
-                const end = GerberPrimitiveBuilder.#transformPoint(
+                const end = GerberPrimitiveBuilder.transformPoint(
                     childEnd,
                     primitive.transform,
                     primitive.x,
@@ -287,7 +287,7 @@ export class GerberPrimitiveBuilder {
 
             if (child.type === 'region') {
                 for (const point of child.points || []) {
-                    const transformed = GerberPrimitiveBuilder.#transformPoint(
+                    const transformed = GerberPrimitiveBuilder.transformPoint(
                         GerberPrimitiveBuilder.#rotatePoint(
                             point,
                             child.rotation
@@ -307,7 +307,7 @@ export class GerberPrimitiveBuilder {
                 Number(child.width || 0),
                 Number(child.height || 0)
             )
-            const center = GerberPrimitiveBuilder.#transformPoint(
+            const center = GerberPrimitiveBuilder.transformPoint(
                 GerberPrimitiveBuilder.#rotatePoint(
                     { x: child.x, y: child.y },
                     child.rotation
@@ -338,7 +338,7 @@ export class GerberPrimitiveBuilder {
     ) {
         if (primitive.shape === 'macro' || primitive.shape === 'block') {
             const localBounds = new GerberBounds()
-            GerberPrimitiveBuilder.#includeBounds(localBounds, primitive)
+            GerberPrimitiveBuilder.includeBounds(localBounds, primitive)
             const box = localBounds.toObject()
             for (const point of [
                 { x: box.minX, y: box.minY },
@@ -346,7 +346,7 @@ export class GerberPrimitiveBuilder {
                 { x: box.maxX, y: box.maxY },
                 { x: box.minX, y: box.maxY }
             ]) {
-                const transformed = GerberPrimitiveBuilder.#transformPoint(
+                const transformed = GerberPrimitiveBuilder.transformPoint(
                     {
                         x: point.x - Number(pivotX),
                         y: point.y - Number(pivotY)
@@ -361,7 +361,7 @@ export class GerberPrimitiveBuilder {
         }
         const scale = Math.abs(Number(transform?.scale || 1))
         const transformPosition = (point) =>
-            GerberPrimitiveBuilder.#transformPoint(
+            GerberPrimitiveBuilder.transformPoint(
                 {
                     x: Number(point.x) - Number(pivotX),
                     y: Number(point.y) - Number(pivotY)
@@ -412,7 +412,7 @@ export class GerberPrimitiveBuilder {
      * @param {number} originY Output origin Y.
      * @returns {{ x: number, y: number }} Transformed point.
      */
-    static #transformPoint(point, transform, originX, originY) {
+    static transformPoint(point, transform, originX, originY) {
         const mirror = String(transform?.mirror || 'none')
         const scale = Number(transform?.scale || 1)
         const x =

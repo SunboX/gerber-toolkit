@@ -27,6 +27,8 @@ export class GerberPcbSvgStyles {
             '.pcb-copper .pcb-via{fill:var(--pcb-via-ring-fill,rgba(232,236,233,0.92));stroke:var(--pcb-surface-track-color,rgba(199,82,45,0.92));}',
             '.gerber-role-top-silkscreen .gerber-primitive,.gerber-role-bottom-silkscreen .gerber-primitive{fill:var(--pcb-footprint-fill,rgba(66,93,112,0.1));stroke:var(--pcb-footprint-track-color,rgba(66,93,112,0.72));}',
             '.gerber-role-fabrication-layer .gerber-primitive,.gerber-role-drill-map .gerber-primitive{fill:var(--pcb-footprint-fill,rgba(66,93,112,0.1));stroke:var(--pcb-footprint-track-color,rgba(66,93,112,0.72));}',
+            // Areas of a drill file that are neither round holes nor slots.
+            '.pcb-pad-drill.gerber-primitive,.pcb-pad-drill .gerber-macro-primitive{fill:var(--pcb-via-hole-fill,#0f746c);stroke:var(--pcb-via-hole-fill,#0f746c);}',
             // Shapes are translucent through their colors. With `opacity`, a
             // browser paints every single one on a surface of its own, which
             // takes many times as long. The parts of a macro inherit the values
@@ -52,7 +54,9 @@ export class GerberPcbSvgStyles {
             '.gerber-clear-mask .gerber-primitive,.gerber-clear-mask .gerber-macro-primitive{fill:#000;stroke:#000;fill-opacity:1;stroke-opacity:1;}',
             '.gerber-clear-mask .gerber-line,.gerber-clear-mask .gerber-arc,.gerber-clear-mask .gerber-macro-line{fill:none;stroke:#000;fill-opacity:1;stroke-opacity:1;}',
             '.gerber-clear-mask .gerber-flash,.gerber-clear-mask .gerber-region,.gerber-clear-mask .gerber-macro-circle,.gerber-clear-mask .gerber-macro-rect,.gerber-clear-mask .gerber-macro-polygon,.gerber-clear-mask .gerber-macro-region,.gerber-clear-mask .gerber-macro-moire,.gerber-clear-mask .gerber-macro-thermal{fill:#000;stroke:#000;fill-opacity:1;stroke-opacity:1;}',
-            '.gerber-drill{fill:var(--pcb-via-hole-fill,#0f746c);stroke:rgba(255,255,255,.72);stroke-width:.08;vector-effect:non-scaling-stroke;}',
+            '.gerber-drill{fill:var(--pcb-via-hole-fill,#0f746c);stroke:rgba(255,255,255,.72);}',
+            // Slots are lines as wide as their tool, only round holes have an edge.
+            'circle.gerber-drill{stroke-width:.08;vector-effect:non-scaling-stroke;}',
             '.gerber-slot{fill:none;stroke:var(--pcb-via-hole-fill,#0f746c);stroke-linecap:round;stroke-linejoin:round;}'
         ].join('')
     }

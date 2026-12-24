@@ -1,4 +1,4 @@
-import { GerberSvgArcFlags } from './GerberSvgArcFlags.mjs'
+import { GerberSvgArcPath } from './GerberSvgArcPath.mjs'
 import { GerberScene3dOutlineContourResolver } from '../scene3d/GerberScene3dOutlineContourResolver.mjs'
 
 const POINT_EPSILON = 0.01
@@ -171,25 +171,7 @@ export class GerberBoardFillPathRenderer {
         const end = GerberBoardFillPathRenderer.#segmentEnd(segment)
         if (!end) return ''
 
-        if (segment.type === 'arc') {
-            const arcFlags = GerberSvgArcFlags.resolve(segment)
-            if (arcFlags.radius > 0) {
-                return (
-                    'A ' +
-                    GerberBoardFillPathRenderer.#round(arcFlags.radius) +
-                    ' ' +
-                    GerberBoardFillPathRenderer.#round(arcFlags.radius) +
-                    ' 0 ' +
-                    arcFlags.largeArc +
-                    ' ' +
-                    arcFlags.sweep +
-                    ' ' +
-                    GerberBoardFillPathRenderer.#round(end.x) +
-                    ' ' +
-                    GerberBoardFillPathRenderer.#round(end.y)
-                )
-            }
-        }
+        if (segment.type === 'arc') return GerberSvgArcPath.commands(segment)
 
         return (
             'L ' +

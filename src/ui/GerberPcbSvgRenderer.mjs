@@ -3,7 +3,7 @@ import { GerberPcbLayerViewModel } from './GerberPcbLayerViewModel.mjs'
 import { GerberPcbSvgBounds } from './GerberPcbSvgBounds.mjs'
 import { GerberPcbSvgClearMaskRenderer } from './GerberPcbSvgClearMaskRenderer.mjs'
 import { GerberPcbSvgStyles } from './GerberPcbSvgStyles.mjs'
-import { GerberSvgArcFlags } from './GerberSvgArcFlags.mjs'
+import { GerberSvgArcPath } from './GerberSvgArcPath.mjs'
 
 /**
  * Renders Gerber fabrication documents to deterministic SVG.
@@ -420,7 +420,6 @@ export class GerberPcbSvgRenderer {
      * @returns {string}
      */
     static #renderArc(primitive, layer, renderContext) {
-        const arcFlags = GerberSvgArcFlags.resolve(primitive)
         return (
             '<path class="' +
             GerberPcbSvgRenderer.#primitiveClass(
@@ -435,18 +434,8 @@ export class GerberPcbSvgRenderer {
             primitive.x1 +
             ' ' +
             primitive.y1 +
-            ' A ' +
-            arcFlags.radius +
             ' ' +
-            arcFlags.radius +
-            ' 0 ' +
-            arcFlags.largeArc +
-            ' ' +
-            arcFlags.sweep +
-            ' ' +
-            primitive.x2 +
-            ' ' +
-            primitive.y2 +
+            GerberSvgArcPath.commands(primitive) +
             '" stroke-width="' +
             primitive.width +
             '" />'

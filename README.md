@@ -89,6 +89,11 @@ Version 0.4.10 makes shapes translucent through their colors instead of `opacity
 so browsers paint drawings of boards many times faster. See the
 [0.4.10 release notes](docs/release-notes-v0.4.10.md).
 
+Version 0.4.11 draws circles and half circles right, gives round boards their
+surface, draws slots as wide as their tool, and reads drill files in the Gerber
+format. Clicks leave out what a viewer hides. See the
+[0.4.11 release notes](docs/release-notes-v0.4.11.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -103,6 +108,7 @@ interaction, and native 3D APIs remain available from
 - Preserves disjoint board outlines and cutouts, ordered dark/clear image
   composition, X2 `FilePolarity`, legacy `IPNEG`, aperture holes, macro/block
   transforms, plated/non-plated hits, and straight routed slots.
+- Reads drill files in the Excellon and in the Gerber format.
 - Loads `{ name, data }` entry arrays and expands ZIP entries internally with
   bounded entry, byte, compression-ratio, and path checks. A damaged file or an
   unreadable archive is reported and does not cost the other layers.
@@ -197,6 +203,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.11 release notes](docs/release-notes-v0.4.11.md)
 - [0.4.10 release notes](docs/release-notes-v0.4.10.md)
 - [0.4.9 release notes](docs/release-notes-v0.4.9.md)
 - [0.4.8 release notes](docs/release-notes-v0.4.8.md)

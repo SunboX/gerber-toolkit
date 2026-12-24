@@ -41,6 +41,12 @@ behavior. The common root intentionally reserves source-neutral names, so
 `PcbInteractionIndex` and `PcbScene3dBuilder` at the root now refer to the shared
 CircuitJSON implementations.
 
+`hitTestItems()` of the native `PcbInteractionIndex` takes the switches of a
+viewer since 0.4.11: `hiddenLayers` with ids or file names, and `hiddenObjects`
+with any of `tracks`, `zones`, `vias`, `pads`, `holes`, `silkscreen`,
+`solder-mask`, and `solder-paste`. Pass it the items that `build()` returned, not
+copies of them.
+
 ## Native data inside a common result
 
 When a consumer needs both APIs, retain the native model explicitly:

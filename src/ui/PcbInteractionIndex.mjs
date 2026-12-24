@@ -1,3 +1,14 @@
+import { GerberArcSampler } from '../core/gerber/GerberArcSampler.mjs'
+import { GerberBounds } from '../core/gerber/GerberBounds.mjs'
+import { GerberPrimitiveBuilder } from '../core/gerber/GerberPrimitiveBuilder.mjs'
+import { GerberPcbLayerViewModel } from './GerberPcbLayerViewModel.mjs'
+
+/**
+ * What an item stands for. It is kept beside the items, whose fields are fixed.
+ * @type {WeakMap<object, { shape: object, objectKey: string, fileName: string }>}
+ */
+const ITEM_FACTS = new WeakMap()
+
 /**
  * Builds simple PCB interaction items for Gerber render output.
  */
@@ -9,58 +20,86 @@ export class PcbInteractionIndex {
      * @returns {object[]}
      */
     static build(documentModel, options = {}) {
-        return PcbInteractionIndex.#layers(documentModel, options).flatMap(
-            (layer) => [
-                ...(layer.primitives || []).map((primitive, index) =>
-                    PcbInteractionIndex.#primitiveItem(layer, primitive, index)
-                ),
-                ...(layer.drills || []).map((drill, index) =>
-                    PcbInteractionIndex.#drillItem(layer, drill, index)
-                )
-            ]
+        const layers = PcbInteractionIndex.#layers(documentModel, options)
+        // Drills alone tell which flashes are vias.
+        const renderContext = GerberPcbLayerViewModel.renderContext(
+            layers.filter(GerberPcbLayerViewModel.isDrillLayer)
         )
+        return layers.flatMap((layer) => [
+            ...(layer.primitives || []).map((primitive, index) =>
+                PcbInteractionIndex.#primitiveItem(
+                    layer,
+                    primitive,
+                    index,
+                    renderContext
+                )
+            ),
+            ...(layer.drills || []).map((drill, index) =>
+                PcbInteractionIndex.#drillItem(layer, drill, index)
+            )
+        ])
     }
 
     /**
-     * Returns hit-test candidates for one point.
-     * @param {object[]} items Interaction items.
+     * Returns hit-test candidates for one point. Hidden items are not hit.
+     * @param {object[]} items Interaction items as `build` returned them. Copies of them are only known by their layer id and their bounds.
      * @param {{ x?: unknown, y?: unknown }} point Board-space point.
-     * @param {{ tolerance?: number }} [options] Hit-test options.
+     * @param {{ tolerance?: number, renderMode?: string, layerId?: string, layerIds?: string[], hiddenLayers?: string[], hiddenObjects?: string[] }} [options] Hit-test options: what the drawing shows, ids or file names of hidden layers, and hidden kinds of objects such as `tracks`.
      * @returns {object[]}
      */
     static hitTestItems(items, point, options = {}) {
         const x = Number(point?.x)
         const y = Number(point?.y)
         const tolerance = Number(options.tolerance || 0.2)
-        const visibleItems = PcbInteractionIndex.#filterVisibleItems(
-            items,
-            options
-        )
         if (!Number.isFinite(x) || !Number.isFinite(y)) {
             return []
         }
 
-        return visibleItems.filter((item) =>
-            PcbInteractionIndex.#contains(item.bounds, x, y, tolerance)
-        )
+        const isShown = PcbInteractionIndex.#visibilityFilter(options)
+        return (Array.isArray(items) ? items : []).filter((item) => {
+            const facts = ITEM_FACTS.get(item)
+            return (
+                isShown(item, facts) &&
+                PcbInteractionIndex.#contains(item.bounds, x, y, tolerance) &&
+                PcbInteractionIndex.#touchesStroke(
+                    facts?.shape,
+                    x,
+                    y,
+                    tolerance
+                )
+            )
+        })
     }
 
     /**
-     * Filters items for separated render mode.
-     * @param {object[]} items Interaction items.
-     * @param {{ renderMode?: string, layerId?: string, layerIds?: string[] }} options Hit-test options.
-     * @returns {object[]}
+     * Creates the check whether the drawing shows an item.
+     * @param {{ renderMode?: string, layerId?: string, layerIds?: string[], hiddenLayers?: string[], hiddenObjects?: string[] }} options Hit-test options.
+     * @returns {(item: object, facts?: { objectKey: string, fileName: string }) => boolean}
      */
-    static #filterVisibleItems(items, options) {
-        const normalizedItems = Array.isArray(items) ? items : []
+    static #visibilityFilter(options) {
+        const hiddenObjects = PcbInteractionIndex.#names(options.hiddenObjects)
         const selectedLayerIds = PcbInteractionIndex.#selectedLayerIds(options)
-        if (options.renderMode !== 'separated' || !selectedLayerIds.size) {
-            return normalizedItems
+        if (options.renderMode === 'separated' && selectedLayerIds.size) {
+            // A drawing of chosen layers shows them even while they are hidden.
+            return (item, facts) =>
+                selectedLayerIds.has(String(item.layerId || '')) &&
+                !hiddenObjects.has(facts?.objectKey)
         }
 
-        return normalizedItems.filter((item) =>
-            selectedLayerIds.has(String(item.layerId || ''))
-        )
+        const hiddenLayers = PcbInteractionIndex.#names(options.hiddenLayers)
+        return (item, facts) =>
+            !hiddenLayers.has(String(item.layerId || '')) &&
+            !hiddenLayers.has(facts?.fileName) &&
+            !hiddenObjects.has(facts?.objectKey)
+    }
+
+    /**
+     * Returns a list of names as a set.
+     * @param {unknown} names Names.
+     * @returns {Set<string>}
+     */
+    static #names(names) {
+        return new Set((Array.isArray(names) ? names : []).map(String))
     }
 
     /**
@@ -104,10 +143,11 @@ export class PcbInteractionIndex {
      * @param {object} layer Source layer.
      * @param {object} primitive Primitive.
      * @param {number} index Primitive index.
+     * @param {{ smallPlatedDrillCenters: Set<string> }} renderContext Render context.
      * @returns {object}
      */
-    static #primitiveItem(layer, primitive, index) {
-        return {
+    static #primitiveItem(layer, primitive, index, renderContext) {
+        const item = {
             id: layer.id + '-primitive-' + index,
             sourceFormat: 'gerber',
             layerId: layer.id,
@@ -115,6 +155,16 @@ export class PcbInteractionIndex {
             kind: primitive.type || 'primitive',
             bounds: PcbInteractionIndex.#primitiveBounds(primitive)
         }
+        ITEM_FACTS.set(item, {
+            shape: primitive,
+            objectKey: GerberPcbLayerViewModel.objectKey(
+                primitive,
+                layer,
+                renderContext
+            ),
+            fileName: layer.fileName
+        })
+        return item
     }
 
     /**
@@ -125,36 +175,32 @@ export class PcbInteractionIndex {
      * @returns {object}
      */
     static #drillItem(layer, drill, index) {
-        const radius = Number(drill.diameter || 0) / 2
-        if (drill.type === 'slot') {
-            return {
-                id: layer.id + '-drill-' + index,
-                sourceFormat: 'gerber',
-                layerId: layer.id,
-                role: layer.role,
-                kind: 'slot',
-                bounds: {
-                    minX: Math.min(drill.x1, drill.x2) - radius,
-                    minY: Math.min(drill.y1, drill.y2) - radius,
-                    maxX: Math.max(drill.x1, drill.x2) + radius,
-                    maxY: Math.max(drill.y1, drill.y2) + radius
-                }
-            }
-        }
-
-        return {
+        const item = {
             id: layer.id + '-drill-' + index,
             sourceFormat: 'gerber',
             layerId: layer.id,
             role: layer.role,
-            kind: 'drill',
-            bounds: {
-                minX: drill.x - radius,
-                minY: drill.y - radius,
-                maxX: drill.x + radius,
-                maxY: drill.y + radius
-            }
+            kind: drill.type === 'slot' ? 'slot' : 'drill',
+            bounds: PcbInteractionIndex.#drillBounds(drill)
         }
+        ITEM_FACTS.set(item, {
+            shape: drill,
+            objectKey: 'holes',
+            fileName: layer.fileName
+        })
+        return item
+    }
+
+    /**
+     * Resolves the bounds of one drill hit or slot.
+     * @param {object} drill Drill hit, which has one point, or slot with two ends.
+     * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
+     */
+    static #drillBounds(drill) {
+        const { x, y, x1 = x, y1 = y, x2 = x, y2 = y } = drill
+        const bounds = new GerberBounds()
+        bounds.includeSegment(x1, y1, x2, y2, Number(drill.diameter || 0) / 2)
+        return PcbInteractionIndex.#plainBounds(bounds)
     }
 
     /**
@@ -163,45 +209,22 @@ export class PcbInteractionIndex {
      * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
      */
     static #primitiveBounds(primitive) {
-        if (primitive.type === 'line' || primitive.type === 'arc') {
-            const radius = Number(primitive.width || 0) / 2
-            return {
-                minX: Math.min(primitive.x1, primitive.x2) - radius,
-                minY: Math.min(primitive.y1, primitive.y2) - radius,
-                maxX: Math.max(primitive.x1, primitive.x2) + radius,
-                maxY: Math.max(primitive.y1, primitive.y2) + radius
-            }
-        }
-
-        if (primitive.type === 'region') {
-            return PcbInteractionIndex.#pointsBounds(primitive.points || [])
-        }
-
-        const radius =
-            Math.max(
-                Number(primitive.diameter || 0),
-                Number(primitive.width || 0),
-                Number(primitive.height || 0)
-            ) / 2
-        return {
-            minX: primitive.x - radius,
-            minY: primitive.y - radius,
-            maxX: primitive.x + radius,
-            maxY: primitive.y + radius
-        }
+        const bounds = new GerberBounds()
+        GerberPrimitiveBuilder.includeBounds(bounds, primitive)
+        return PcbInteractionIndex.#plainBounds(bounds)
     }
 
     /**
-     * Resolves bounds for a point list.
-     * @param {{ x: number, y: number }[]} points Region points.
+     * Copies collected bounds without rounding them.
+     * @param {GerberBounds} bounds Collected bounds.
      * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
      */
-    static #pointsBounds(points) {
+    static #plainBounds(bounds) {
         return {
-            minX: Math.min(...points.map((point) => point.x)),
-            minY: Math.min(...points.map((point) => point.y)),
-            maxX: Math.max(...points.map((point) => point.x)),
-            maxY: Math.max(...points.map((point) => point.y))
+            minX: bounds.minX,
+            minY: bounds.minY,
+            maxX: bounds.maxX,
+            maxY: bounds.maxY
         }
     }
 
@@ -220,5 +243,47 @@ export class PcbInteractionIndex {
             y >= bounds.minY - tolerance &&
             y <= bounds.maxY + tolerance
         )
+    }
+
+    /**
+     * Returns whether a point lies on a line, an arc, or a slot. The bounds of
+     * slanted and round ones hold much empty space.
+     * @param {object | undefined} shape Shape of the item.
+     * @param {number} x Point X.
+     * @param {number} y Point Y.
+     * @param {number} tolerance Hit tolerance.
+     * @returns {boolean} Always true for other shapes.
+     */
+    static #touchesStroke(shape, x, y, tolerance) {
+        if (!['line', 'arc', 'slot'].includes(shape?.type)) return true
+
+        const reach = Number(shape.width ?? shape.diameter ?? 0) / 2 + tolerance
+        const points = GerberArcSampler.points(shape)
+        return points
+            .slice(1)
+            .some(
+                (end, index) =>
+                    PcbInteractionIndex.#distance(points[index], end, x, y) <=
+                    reach
+            )
+    }
+
+    /**
+     * Returns the distance of a point from a straight line between two ends.
+     * @param {{ x: number, y: number }} from Start of the line.
+     * @param {{ x: number, y: number }} to End of the line.
+     * @param {number} x Point X.
+     * @param {number} y Point Y.
+     * @returns {number}
+     */
+    static #distance(from, to, x, y) {
+        const dx = to.x - from.x
+        const dy = to.y - from.y
+        const lengthSquared = dx * dx + dy * dy
+        const along = lengthSquared
+            ? ((x - from.x) * dx + (y - from.y) * dy) / lengthSquared
+            : 0
+        const part = Math.min(1, Math.max(0, along))
+        return Math.hypot(x - from.x - part * dx, y - from.y - part * dy)
     }
 }

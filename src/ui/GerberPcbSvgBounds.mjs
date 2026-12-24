@@ -1,4 +1,4 @@
-import { GerberSvgArcFlags } from './GerberSvgArcFlags.mjs'
+import { GerberArcSampler } from '../core/gerber/GerberArcSampler.mjs'
 
 const VIEW_BOX_PADDING = 4
 
@@ -73,11 +73,19 @@ export class GerberPcbSvgBounds {
      */
     static #primitiveBounds(primitive) {
         if (primitive.type === 'arc') {
-            const center = GerberSvgArcFlags.center(primitive)
-            const radius =
-                GerberSvgArcFlags.radius(primitive) +
-                Number(primitive.width || 0) / 2
-            return GerberPcbSvgBounds.#centerBounds(center.x, center.y, radius)
+            const radius = Number(primitive.width || 0) / 2
+            return GerberArcSampler.extrema(primitive).reduce(
+                (bounds, point) =>
+                    GerberPcbSvgBounds.#includeBounds(
+                        bounds,
+                        GerberPcbSvgBounds.#centerBounds(
+                            point.x,
+                            point.y,
+                            radius
+                        )
+                    ),
+                null
+            )
         }
 
         if (primitive.type === 'line') {

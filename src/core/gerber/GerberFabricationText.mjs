@@ -3,11 +3,14 @@ const SAMPLE_LENGTH = 2048
 const FIRST_COMMAND = /^\uFEFF?\s*(?:[%*;]|[DGMTXY]\d|INCH|METRIC)/iu
 // Whole commands only: a part of one also occurs in other texts, such as "G04"
 // in the name of a logic gate or "T1C2" in a list of parts.
-const COMMANDS = [
-    // Coordinate format, unit, and aperture of a Gerber file.
+// Coordinate format, unit, and aperture of a Gerber file.
+const GERBER_SETUP = [
     /%FS[A-Z0-9]*X\d+Y\d+\*/iu,
     /%MO(?:IN|MM)\*/iu,
-    /%ADD\d+[A-Z_$.]/iu,
+    /%ADD\d+[A-Z_$.]/iu
+]
+const COMMANDS = [
+    ...GERBER_SETUP,
     // Gerber comment that ends its line or is followed by the next command.
     /^\s*G04[^*\r\n]*\*\s*(?:$|[%DGMXY])/imu,
     // Excellon header and tool definition, each on a line of its own.
@@ -36,5 +39,15 @@ export class GerberFabricationText {
             FIRST_COMMAND.test(sample) &&
             COMMANDS.some((command) => command.test(sample))
         )
+    }
+
+    /**
+     * Returns whether a file sets up coordinates or apertures as only Gerber
+     * files do. Drill files come in both formats, often with the same names.
+     * @param {string} text Whole text of the file.
+     * @returns {boolean} Whether the file consists of Gerber commands.
+     */
+    static isGerber(text) {
+        return GERBER_SETUP.some((command) => command.test(String(text)))
     }
 }

@@ -47,7 +47,8 @@ explicit X2 attributes:
   representable paste flashes, and neutral `pcb_note_*` rows for unsupported or
   ambiguous nonconductive artwork
 - `pcb_hole` and `pcb_plated_hole` for non-plated/plated round hits and straight
-  routed slots, including pill rotation and outer dimensions
+  routed slots, including pill rotation and outer dimensions, from drill files in
+  the Excellon and in the Gerber format
 - `source_component`/`pcb_component`, `source_port`/`pcb_port`,
   `source_net`/`pcb_net`, and `source_trace` only when X2 `TO.C`, `TO.P`, and
   `TO.N` establish those facts
@@ -140,7 +141,26 @@ comment (`G04 #@! TF.FileFunction,Paste,Top*`):
 | `Paste,Top`      | `top-paste`, `bottom-paste`           | `top` or `bottom` |
 | `Legend,Top`     | `top-silkscreen`, `bottom-silkscreen` | `top` or `bottom` |
 | `Profile`        | `board-outline`                       | `both`            |
+| `Plated,…`       | `plated-drill`                        | `both`            |
+| `NonPlated,…`    | `nonplated-drill`                     | `both`            |
+| `Drillmap`       | `drill-map`                           | `both`            |
 
 Other functions, such as `Glue,Top` or `AssemblyDrawing,Bot`, only tell the side
 of a `fabrication-layer`. Without a file function, the file name and its
 extension decide. Excellon files are recognized by their name and content.
+
+### Drill layers
+
+The holes of a layer are in `drills`, whether its file is written in the Excellon
+or in the Gerber format. The content decides about the format, not the name.
+
+| Hole       | Fields                                                       |
+| ---------- | ------------------------------------------------------------ |
+| Round hole | `x`, `y`, `diameter`, `plated`                               |
+| Slot       | `type: 'slot'`, `x1`, `y1`, `x2`, `y2`, `diameter`, `plated` |
+
+- Holes of Excellon files also name their `tool`. Gerber files do not name one.
+- In a Gerber file, a flashed circle is a round hole. A line and an oval flash are
+  slots, and an arc is a row of slots.
+- Other shapes of such a file stay in `primitives`: rectangles, rings, macros,
+  regions, and clear shapes.

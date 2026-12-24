@@ -1,8 +1,14 @@
+import { GerberArcSampler } from '../core/gerber/GerberArcSampler.mjs'
 import { GerberScene3dArcGeometry } from './GerberScene3dArcGeometry.mjs'
 import { GerberScene3dLayerClassifier } from './GerberScene3dLayerClassifier.mjs'
 
 const CONNECT_EPSILON_MM = 0.01
 const CORNER_EPSILON_MM = 0.5
+/**
+ * A scene follows an arc of the outline on the shorter way between its ends, so
+ * no arc may reach a half circle.
+ */
+const MAX_ARC_SWEEP = (Math.PI * 2) / 3
 
 /**
  * Resolves the source contour that should define the generated 3D board body.
@@ -79,7 +85,7 @@ export class GerberScene3dOutlineContourResolver {
         }
 
         if (primitive?.type === 'arc') {
-            return GerberScene3dOutlineContourResolver.#arcSegment(primitive)
+            return GerberScene3dOutlineContourResolver.#arcSegments(primitive)
         }
 
         if (primitive?.type === 'region') {
@@ -118,28 +124,30 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Normalizes one source arc segment.
+     * Normalizes one source arc. Long arcs become several segments.
      * @param {object} primitive Source primitive.
      * @returns {object[]}
      */
-    static #arcSegment(primitive) {
+    static #arcSegments(primitive) {
         const center = GerberScene3dArcGeometry.center(primitive)
-        const segment = {
+        const arc = {
             type: 'arc',
             x1: Number(primitive.x1),
             y1: Number(primitive.y1),
             x2: Number(primitive.x2),
             y2: Number(primitive.y2),
+            i: Number(primitive.i || 0),
+            j: Number(primitive.j || 0),
+            clockwise: primitive.clockwise === true,
             cx: Number(center.x),
             cy: Number(center.y),
             radius: Number(center.radius),
             width: Number(primitive.width || 0)
         }
 
-        return GerberScene3dOutlineContourResolver.#hasFiniteEndpoints(
-            segment
-        ) && Number.isFinite(segment.cx + segment.cy + segment.radius)
-            ? [segment]
+        return GerberScene3dOutlineContourResolver.#hasFiniteEndpoints(arc) &&
+            Number.isFinite(arc.cx + arc.cy + arc.radius)
+            ? GerberArcSampler.pieces(arc, MAX_ARC_SWEEP)
             : []
     }
 
@@ -459,7 +467,7 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Reverses one segment's endpoints.
+     * Reverses one segment's endpoints, and the turn of an arc.
      * @param {object} segment Source segment.
      * @returns {object}
      */
@@ -469,7 +477,14 @@ export class GerberScene3dOutlineContourResolver {
             x1: segment.x2,
             y1: segment.y2,
             x2: segment.x1,
-            y2: segment.y1
+            y2: segment.y1,
+            ...(segment.type === 'arc'
+                ? {
+                      i: segment.cx - segment.x2,
+                      j: segment.cy - segment.y2,
+                      clockwise: !segment.clockwise
+                  }
+                : {})
         }
     }
 
@@ -573,19 +588,19 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Returns true when one contour returns to its starting point.
+     * Returns true when one contour returns to its starting point and has an
+     * area. Two lines have none, while a line and an arc do.
      * @param {object[]} contour Source contour.
      * @returns {boolean}
      */
     static #isClosedContour(contour) {
-        if (!Array.isArray(contour) || contour.length < 3) {
-            return false
-        }
-
-        return GerberScene3dOutlineContourResolver.#pointsNear(
-            GerberScene3dOutlineContourResolver.#startPoint(contour[0]),
-            GerberScene3dOutlineContourResolver.#endPoint(
-                contour[contour.length - 1]
+        const points =
+            GerberScene3dOutlineContourResolver.#contourPoints(contour)
+        return (
+            points.length > 3 &&
+            GerberScene3dOutlineContourResolver.#pointsNear(
+                points[0],
+                points[points.length - 1]
             )
         )
     }
@@ -622,7 +637,7 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Computes approximate signed area from ordered segment endpoints.
+     * Computes approximate signed area from ordered contour points.
      * @param {object[]} contour Source contour.
      * @returns {number}
      */
@@ -646,8 +661,10 @@ export class GerberScene3dOutlineContourResolver {
      * @returns {{ x: number, y: number }[]}
      */
     static #contourPoints(contour) {
-        const points = (contour || []).map((segment) =>
-            GerberScene3dOutlineContourResolver.#startPoint(segment)
+        const points = (contour || []).flatMap((segment) =>
+            segment.type === 'arc'
+                ? GerberArcSampler.points(segment).slice(0, -1)
+                : [GerberScene3dOutlineContourResolver.#startPoint(segment)]
         )
         if (contour?.length) {
             points.push(
@@ -666,44 +683,25 @@ export class GerberScene3dOutlineContourResolver {
      * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
      */
     static #segmentBounds(segments) {
-        return (segments || []).reduce((bounds, segment) => {
-            const points = [
-                GerberScene3dOutlineContourResolver.#startPoint(segment),
-                GerberScene3dOutlineContourResolver.#endPoint(segment),
-                ...GerberScene3dOutlineContourResolver.#arcBoundsPoints(segment)
-            ]
-            return points.reduce(
-                (currentBounds, point) =>
+        return (segments || [])
+            .flatMap((segment) =>
+                segment?.type === 'arc'
+                    ? GerberArcSampler.extrema(segment)
+                    : [
+                          GerberScene3dOutlineContourResolver.#startPoint(
+                              segment
+                          ),
+                          GerberScene3dOutlineContourResolver.#endPoint(segment)
+                      ]
+            )
+            .reduce(
+                (bounds, point) =>
                     GerberScene3dOutlineContourResolver.#mergePoint(
-                        currentBounds,
+                        bounds,
                         point
                     ),
-                bounds
+                GerberScene3dOutlineContourResolver.#emptyBounds()
             )
-        }, GerberScene3dOutlineContourResolver.#emptyBounds())
-    }
-
-    /**
-     * Builds cardinal bounds points for an arc segment.
-     * @param {object} segment Source segment.
-     * @returns {{ x: number, y: number }[]}
-     */
-    static #arcBoundsPoints(segment) {
-        if (segment?.type !== 'arc') {
-            return []
-        }
-
-        const radius = Number(segment.radius || 0)
-        if (
-            !Number.isFinite(Number(segment.cx) + Number(segment.cy) + radius)
-        ) {
-            return []
-        }
-
-        return [
-            { x: segment.cx - radius, y: segment.cy - radius },
-            { x: segment.cx + radius, y: segment.cy + radius }
-        ]
     }
 
     /**

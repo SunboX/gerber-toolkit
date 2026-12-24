@@ -60,6 +60,9 @@ export class GerberCircuitJsonLayerSemantics {
                     GerberCircuitJsonLayerSemantics.#side(fileFunction) || 'top'
             }
         }
+        if (functionName === 'plated' || functionName === 'nonplated') {
+            return { kind: 'drill', circuitLayer: 'top' }
+        }
         if (functionName) {
             return {
                 kind: 'documentation',

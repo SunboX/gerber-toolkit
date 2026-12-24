@@ -42,6 +42,15 @@ and macros and layers together and alone. Each pair has to agree exactly.
 The style sheet of a drawing is read: shapes are translucent through their colors,
 no rule sets `opacity`, and the parts of a macro are not translucent twice.
 
+Arcs are compared with the circles that a file states. The tests follow the drawn
+paths by the rules of the SVG specification, so an arc on the wrong side or one
+that browsers leave out is noticed. Round boards, cutouts, and corners are checked
+in drawings, scenes, and the canonical model.
+
+Drill files in the Excellon and the Gerber format have to give the same holes,
+drawings, scenes, and models. Clicks are tested with hidden layers and kinds of
+objects, beside slanted lines, and inside rings.
+
 Mask openings are looked up by place. Tests compare that lookup with a check of
 all openings and count how many openings it meets, which does not depend on the
 load of the computer.

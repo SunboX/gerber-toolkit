@@ -8,6 +8,10 @@ export class GerberArcCenterResolver {
      */
     static resolve(arc, quadrantMode) {
         if (quadrantMode !== 'single') return arc
+        // Only arcs of several quadrants can turn once around.
+        if (arc.x1 === arc.x2 && arc.y1 === arc.y2) {
+            return { ...arc, i: 0, j: 0 }
+        }
         const magnitudeI = Math.abs(Number(arc.i) || 0)
         const magnitudeJ = Math.abs(Number(arc.j) || 0)
         const signsI = magnitudeI === 0 ? [1] : [-1, 1]

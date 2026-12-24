@@ -311,9 +311,14 @@ test('GerberPcbSvgRenderer preserves long arc sweeps from Gerber centers', () =>
         side: 'bottom'
     })
 
-    assert.match(markup, /viewBox="-0\.87033 -34\.87033 29\.740659 29\.740659"/)
+    // The arc leaves out the top of its circle.
+    assert.match(markup, /viewBox="-0\.87033 -34\.87033 29\.740659 28\.97033"/)
     assert.match(markup, /<path[^>]+class="[^"]*gerber-arc/)
-    assert.match(markup, /A 10\.77032961426901 10\.77032961426901 0 1 0 10 -10/)
+    // Two arcs over the far side of the circle.
+    assert.match(
+        markup,
+        / d="M 18 -10 A 10\.77033 10\.77033 0 0 0 14 -30\.77033 A 10\.77033 10\.77033 0 0 0 10 -10"/
+    )
 })
 
 test('GerberPcbSvgRenderer maps small drilled flashes to via rings', () => {
@@ -583,4 +588,46 @@ test('Gerber renderer helpers expose layer metadata and hit-test items', () => {
     assert.equal(items.length, 2)
     assert.equal(items[0].sourceFormat, 'gerber')
     assert.equal(hits.length, 1)
+})
+
+test('GerberPcbSvgRenderer marks layers for the switches of a viewer', () => {
+    const roles = {
+        'top-silkscreen': ' pcb-silkscreen',
+        'bottom-silkscreen': ' pcb-silkscreen',
+        'top-soldermask': ' pcb-solder-mask',
+        'bottom-soldermask': ' pcb-solder-mask',
+        'top-paste': ' pcb-solder-paste',
+        'bottom-paste': ' pcb-solder-paste',
+        'top-copper': ' pcb-copper pcb-copper--surface',
+        'board-outline': '',
+        'fabrication-layer': '',
+        'plated-drill': ''
+    }
+    const layers = Object.keys(roles).map((role) => ({
+        id: role,
+        fileName: role + '.gbr',
+        role,
+        side: 'both',
+        primitives: [{ type: 'line', x1: 0, y1: 0, x2: 1, y2: 0, width: 0.1 }],
+        drills: []
+    }))
+    const document = { pcb: { fabrication: { layers } } }
+
+    for (const [role, classes] of Object.entries(roles)) {
+        const markup = GerberPcbSvgRenderer.render(document, {
+            renderMode: 'separated',
+            layerId: role
+        })
+        assert.equal(
+            /<g class="gerber-layer ([^"]*)"/u.exec(markup)[1],
+            'gerber-role-' + role + classes
+        )
+    }
+    // The drawing of the whole board has only one side of the silkscreen.
+    assert.equal(
+        GerberPcbSvgRenderer.render(document).match(
+            /<g class="gerber-layer [^"]* pcb-silkscreen"/gu
+        ).length,
+        1
+    )
 })

@@ -10,7 +10,8 @@ extensions.
 - RS-274X Gerber and Excellon parsing.
 - Standard apertures, macros, aperture blocks, step-repeat, polarity,
   transforms, and attributes.
-- Drill hits and routed slots.
+- Drill hits and routed slots, from files in the Excellon and the Gerber format.
+- Arcs along the way that a file states, in drawings, clicks, scenes, and areas.
 - `{ name, data }` project entries and bounded ZIP expansion, one archive level
   deep and without losing readable layers to a damaged file.
 - Canonical CircuitJSON projection for representable PCB geometry, physical

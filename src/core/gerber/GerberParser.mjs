@@ -4,8 +4,11 @@ import { GerberArcCenterResolver } from './GerberArcCenterResolver.mjs'
 import { GerberArcSampler } from './GerberArcSampler.mjs'
 import { GerberBoardOutlineBuilder } from './GerberBoardOutlineBuilder.mjs'
 import { GerberBounds } from './GerberBounds.mjs'
+import { GerberCommandReader } from './GerberCommandReader.mjs'
 import { GerberCoordinateParser } from './GerberCoordinateParser.mjs'
+import { GerberDrillImage } from './GerberDrillImage.mjs'
 import { GerberDrillParser } from './GerberDrillParser.mjs'
+import { GerberFabricationText } from './GerberFabricationText.mjs'
 import { GerberLayerRoleResolver } from './GerberLayerRoleResolver.mjs'
 import { GerberPrimitiveBuilder } from './GerberPrimitiveBuilder.mjs'
 import { GerberStepRepeatParser } from './GerberStepRepeatParser.mjs'
@@ -25,9 +28,10 @@ export class GerberParser {
         const bytes = GerberParser.#toUint8Array(buffer)
         const text = new TextDecoder('utf-8').decode(bytes)
         const role = GerberLayerRoleResolver.resolve(fileName, text)
-        const layer = role.isDrill
-            ? GerberParser.#parseDrillLayer(fileName, text, role, options)
-            : GerberParser.#parseGerberLayer(fileName, text, role, options)
+        const layer =
+            role.isDrill && !GerberFabricationText.isGerber(text)
+                ? GerberParser.#parseDrillLayer(fileName, text, role, options)
+                : GerberParser.#parseGerberLayer(fileName, text, role, options)
 
         return GerberParser.fromLayers(fileName, [layer], options)
     }
@@ -66,25 +70,34 @@ export class GerberParser {
     }
 
     /**
-     * Parses one RS-274X layer.
+     * Parses one RS-274X layer. A drill file in this format draws its holes.
      * @param {string} fileName Source file name.
      * @param {string} text Source text.
-     * @param {{ role: string, side: string, isDocumentation: boolean }} role Role metadata.
+     * @param {{ role: string, side: string, isDrill: boolean, isDocumentation: boolean, plated: boolean }} role Role metadata.
      * @param {object} options Parser options.
      * @returns {object}
      */
     static #parseGerberLayer(fileName, text, role, options) {
         const state = GerberParser.#initialGerberState()
-        const commands = GerberParser.#tokenizeGerber(text)
+        const commands = GerberCommandReader.read(text)
 
         for (const command of commands) {
             GerberParser.#applyGerberCommand(command, state)
         }
 
+        if (role.isDrill) {
+            const image = GerberDrillImage.separate(
+                state.primitives,
+                role.plated
+            )
+            state.drills = image.drills
+            state.primitives = image.primitives
+        }
+
         return GerberParser.#buildLayer(fileName, role, {
             unit: state.unit,
             primitives: state.primitives,
-            drills: [],
+            drills: state.drills,
             diagnostics: state.diagnostics,
             bounds: state.bounds.toObject(),
             attributes: state.attributes,
@@ -142,6 +155,7 @@ export class GerberParser {
             stepRepeatSequence: 0,
             stepRepeat: null,
             apertureBlock: null,
+            drills: [],
             imagePolarity: 'positive',
             attributes: {
                 file: {},
@@ -155,56 +169,6 @@ export class GerberParser {
             diagnostics: [],
             bounds: new GerberBounds()
         }
-    }
-
-    /**
-     * Tokenizes Gerber source into commands.
-     * @param {string} text Source text.
-     * @returns {string[]}
-     */
-    static #tokenizeGerber(text) {
-        const commands = []
-        const source = String(text || '').replace(/\r/gu, '')
-        let index = 0
-
-        while (index < source.length) {
-            while (/\s/u.test(source[index] || '')) {
-                index += 1
-            }
-
-            if (source[index] === '%') {
-                const end = source.indexOf('%', index + 1)
-                if (end === -1) {
-                    break
-                }
-                const block = source.slice(index + 1, end)
-                if (block.trim().startsWith('AM')) {
-                    commands.push('%' + block.trim())
-                    index = end + 1
-                    continue
-                }
-                for (const part of block.split('*')) {
-                    const trimmed = part.trim()
-                    if (trimmed) {
-                        commands.push('%' + trimmed)
-                    }
-                }
-                index = end + 1
-                continue
-            }
-
-            const end = source.indexOf('*', index)
-            if (end === -1) {
-                break
-            }
-            const command = source.slice(index, end).trim()
-            if (command) {
-                commands.push(command)
-            }
-            index = end + 1
-        }
-
-        return commands
     }
 
     /**

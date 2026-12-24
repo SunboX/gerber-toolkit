@@ -17,6 +17,33 @@ const ROLE_ORDER = [
 ]
 const VIA_FLASH_MAX_DIAMETER = 0.85
 const VIA_DRILL_MAX_DIAMETER = 0.45
+/** Classes of the shapes of copper layers by the kind of their object. */
+const COPPER_CLASSES = {
+    tracks: ' pcb-track',
+    zones: ' pcb-region',
+    vias: ' pcb-via',
+    pads: ' pcb-pad'
+}
+/** Kinds of objects that fill a layer of their own, by the end of its role. */
+const LAYER_OBJECTS = [
+    {
+        role: 'silkscreen',
+        key: 'silkscreen',
+        layerClass: ' pcb-silkscreen',
+        shapeClass: ' pcb-drawing pcb-drawing--silk'
+    },
+    {
+        role: 'soldermask',
+        key: 'solder-mask',
+        layerClass: ' pcb-solder-mask'
+    },
+    { role: 'paste', key: 'solder-paste', layerClass: ' pcb-solder-paste' },
+    {
+        role: 'drill',
+        key: 'holes',
+        shapeClass: ' pcb-via-drill pcb-pad-drill'
+    }
+]
 
 /**
  * Resolves Gerber source layers into active-side PCB view semantics.
@@ -75,7 +102,9 @@ export class GerberPcbLayerViewModel {
      * @returns {string}
      */
     static layerAppClasses(layer, side, options = {}) {
-        if (!GerberPcbLayerViewModel.isCopperLayer(layer)) return ''
+        if (!GerberPcbLayerViewModel.isCopperLayer(layer)) {
+            return GerberPcbLayerViewModel.#layerObject(layer)?.layerClass || ''
+        }
         const isSurface =
             options.renderMode === 'separated' ||
             GerberPcbLayerViewModel.isSurfaceLayer(layer, side)
@@ -119,6 +148,19 @@ export class GerberPcbLayerViewModel {
     }
 
     /**
+     * Names the kind of object that a shape belongs to, as a viewer lists them.
+     * @param {object} primitive Primitive model.
+     * @param {object} layer Source layer.
+     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @returns {string | undefined} Kind such as `tracks` or `solder-mask`.
+     */
+    static objectKey(primitive, layer, renderContext) {
+        return GerberPcbLayerViewModel.isCopperLayer(layer)
+            ? GerberPcbLayerViewModel.#copperObject(primitive, renderContext)
+            : GerberPcbLayerViewModel.#layerObject(layer)?.key
+    }
+
+    /**
      * Builds app palette classes for one primitive.
      * @param {object} primitive Primitive model.
      * @param {object} layer Source layer.
@@ -127,31 +169,22 @@ export class GerberPcbLayerViewModel {
      */
     static primitiveAppClasses(primitive, layer, renderContext = {}) {
         if (GerberPcbLayerViewModel.isCopperLayer(layer)) {
-            const maskClass = GerberPcbLayerViewModel.#solderMaskAppClass(
-                primitive,
-                layer,
-                renderContext
-            )
-            if (primitive.type === 'line' || primitive.type === 'arc') {
-                return ' pcb-track' + maskClass
-            }
-            if (primitive.type === 'region') return ' pcb-region' + maskClass
-            if (
-                GerberPcbLayerViewModel.#isSmallDrilledFlash(
+            return (
+                COPPER_CLASSES[
+                    GerberPcbLayerViewModel.#copperObject(
+                        primitive,
+                        renderContext
+                    )
+                ] +
+                GerberPcbLayerViewModel.#solderMaskAppClass(
                     primitive,
+                    layer,
                     renderContext
                 )
-            ) {
-                return ' pcb-via' + maskClass
-            }
-            return ' pcb-pad' + maskClass
+            )
         }
 
-        if (GerberPcbLayerViewModel.isSilkscreenLayer(layer)) {
-            return ' pcb-drawing pcb-drawing--silk'
-        }
-
-        return ''
+        return GerberPcbLayerViewModel.#layerObject(layer)?.shapeClass || ''
     }
 
     /**
@@ -216,6 +249,35 @@ export class GerberPcbLayerViewModel {
      */
     static isSurfaceLayer(layer, side) {
         return GerberPcbLayerViewModel.#layerSide(layer) === side
+    }
+
+    /**
+     * Finds the kind of object that fills a whole layer.
+     * @param {object} layer Source layer.
+     * @returns {{ key: string, layerClass?: string, shapeClass?: string } | undefined} Kind and classes, or nothing for copper and other layers.
+     */
+    static #layerObject(layer) {
+        const role = String(layer?.role || '')
+        return LAYER_OBJECTS.find((object) => role.endsWith(object.role))
+    }
+
+    /**
+     * Names the kind of object that a copper shape belongs to.
+     * @param {object} primitive Primitive model.
+     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @returns {'tracks' | 'zones' | 'vias' | 'pads'}
+     */
+    static #copperObject(primitive, renderContext) {
+        if (primitive.type === 'line' || primitive.type === 'arc') {
+            return 'tracks'
+        }
+        if (primitive.type === 'region') return 'zones'
+        return GerberPcbLayerViewModel.#isSmallDrilledFlash(
+            primitive,
+            renderContext
+        )
+            ? 'vias'
+            : 'pads'
     }
 
     /**
