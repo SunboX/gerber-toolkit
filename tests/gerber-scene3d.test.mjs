@@ -757,7 +757,7 @@ test('PcbScene3dBuilder clears Gerber silkscreen around rendered pads and drills
     )
 })
 
-test('PcbScene3dBuilder maps clear Gerber silkscreen regions to cutouts', () => {
+test('PcbScene3dBuilder maps clear Gerber silkscreen regions to holes', () => {
     const document = createDocument()
     document.pcb.fabrication.layers = [
         document.pcb.fabrication.layers.find((layer) => layer.id === 'outline'),
@@ -796,14 +796,15 @@ test('PcbScene3dBuilder maps clear Gerber silkscreen regions to cutouts', () => 
 
     const scene = PcbScene3dBuilder.build(document)
 
-    assert.equal(scene.detail.silkscreen.top.fills.length, 1)
-    assert.equal(scene.detail.silkscreen.top.drillCutouts.length, 1)
+    const { fills, drillCutouts } = scene.detail.silkscreen.top
 
-    const cutoutBounds = pointBounds(
-        scene.detail.silkscreen.top.drillCutouts[0]
-    )
+    assert.equal(fills.length, 1)
+    assert.equal(fills[0].holes.length, 1)
+    assert.deepEqual(drillCutouts, [])
 
-    assertSceneValue(cutoutBounds.maxX - cutoutBounds.minX, 39.370079)
+    const holeBounds = pointBounds(fills[0].holes[0])
+
+    assertSceneValue(holeBounds.maxX - holeBounds.minX, 39.370079)
 })
 
 test('PcbScene3dBuilder cuts copper tracks at Gerber drill holes', () => {

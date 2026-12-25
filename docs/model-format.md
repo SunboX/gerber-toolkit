@@ -137,6 +137,17 @@ mils around their `x` and `y`. Equal pads share one outline, so copy it before y
 it. The hole of a pad may lie beside its `x` and `y` (`holeOffsetX`, `holeOffsetY`). This
 offset and `holeRotation` count in the axes of the board.
 
+A clear shape of a file cuts everything that comes before it in its layer:
+
+- A cut pad has the rest of its copper in `outlineRegions`.
+- What is left of a track, an arc, or an area of copper is one row of `polygons` for every
+  piece, with `points` and `holes`.
+- On the silkscreen, pieces are in `fills`. Those of a line or an arc state
+  `isStroke: true`, so that a viewer can draw them as wide as whole ones.
+
+Round and oval flashes of the silkscreen are `tracks`, a dot is one without a length. Other
+flashes are `fills`.
+
 ## Project envelope
 
 `ProjectLoader` returns `ecad-toolkit.project.v1`. Its `documents` contain the

@@ -1,4 +1,5 @@
 import { GerberScene3dCoordinateMapper } from './GerberScene3dCoordinateMapper.mjs'
+import { GerberScene3dPadOutlines } from './GerberScene3dPadOutlines.mjs'
 
 const MILS_PER_MM = 1000 / 25.4
 const SHAPE_CIRCLE = 1
@@ -18,12 +19,17 @@ export class GerberScene3dPadBuilder {
      * @param {import('./GerberScene3dHoles.mjs').GerberScene3dHoles} context.holes Holes that have no pad yet.
      * @param {import('./GerberScene3dPadOutlines.mjs').GerberScene3dPadOutlines} context.outlines Outlines of flashes.
      * @param {object} context.board Board metadata.
+     * @param {number[][][][] | null} [rest] Polygons in millimeters that clear shapes have left of the flash, or null for a whole one.
      * @returns {object | null} Pad, or null for a flash without an area.
      */
-    static fromFlash(primitive, { side, holes, outlines, board }) {
+    static fromFlash(primitive, { side, holes, outlines, board }, rest = null) {
         const shape =
-            GerberScene3dPadBuilder.#standardShape(primitive) ||
-            GerberScene3dPadBuilder.#outlineShape(outlines.of(primitive))
+            (!rest && GerberScene3dPadBuilder.#standardShape(primitive)) ||
+            GerberScene3dPadBuilder.#outlineShape(
+                rest
+                    ? GerberScene3dPadOutlines.ofRest(rest, primitive)
+                    : outlines.of(primitive)
+            )
         if (!(shape?.width > 0 && shape.height > 0)) return null
 
         const hole = holes.take(primitive.x, primitive.y)

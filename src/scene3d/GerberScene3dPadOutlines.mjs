@@ -39,6 +39,22 @@ export class GerberScene3dPadOutlines {
     }
 
     /**
+     * Describes what clear shapes have left of a flash.
+     * @param {number[][][][]} rest Polygons in millimeters.
+     * @param {{ x: number, y: number }} origin Origin of the flash.
+     * @returns {PadOutline | null} Null for an empty rest.
+     */
+    static ofRest(rest, origin) {
+        return GerberScene3dPadOutlines.#outline(
+            rest.map((rings) =>
+                rings.map((ring) =>
+                    ring.map(([x, y]) => [x - origin.x, y - origin.y])
+                )
+            )
+        )
+    }
+
+    /**
      * Returns a key that only equal flashes have in common.
      * @param {object} primitive Flash.
      * @returns {string}

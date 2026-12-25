@@ -102,3 +102,42 @@ test('a divided stencil gives the same parts as all openings at once', () => {
         )
     }
 })
+
+test('several stencils and single openings split an image together', () => {
+    const image = rectangle(0, 0, 10, 4)
+    const left = new GerberAreaStencil(rectangle(1, -1, 3, 5))
+    const right = new GerberAreaStencil([
+        ...circle(8, 2, 1),
+        ...rectangle(20, 0, 24, 4)
+    ])
+    const single = [...rectangle(2, 1, 5, 2), ...circle(8.5, 2, 1)]
+    const { inside, outside } = GerberAreaStencil.splitBy(
+        image,
+        [left, right],
+        single
+    )
+    const openings = [...rectangle(1, -1, 3, 5), ...circle(8, 2, 1), ...single]
+
+    assert.ok(
+        difference(inside, GerberAreaOperation.intersection(image, openings)) <
+            1e-6
+    )
+    assert.ok(
+        difference(outside, GerberAreaOperation.difference(image, openings)) <
+            1e-6
+    )
+
+    // One stencil over the whole image is enough.
+    const covered = GerberAreaStencil.splitBy(
+        circle(2, 2, 0.5),
+        [right, left],
+        single
+    )
+    assert.deepEqual(covered, { inside: circle(2, 2, 0.5), outside: [] })
+    const apart = circle(40, 2, 1)
+    assert.equal(GerberAreaStencil.splitBy(apart, [left, right]).outside, apart)
+    assert.deepEqual(GerberAreaStencil.splitBy([], [left], single), {
+        inside: [],
+        outside: []
+    })
+})

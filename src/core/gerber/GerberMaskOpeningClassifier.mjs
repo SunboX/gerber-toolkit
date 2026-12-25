@@ -51,10 +51,15 @@ export class GerberMaskOpeningClassifier {
      * Checks whether the mask leaves a shape bare.
      * @param {object} primitive Shape of a compared layer, or a part of a block.
      * @param {'top' | 'bottom' | 'both'} side Board side.
+     * @param {number[][][][] | null} [rest] Polygons in millimeters that are left of the shape, or null for a whole one.
      * @returns {boolean}
      */
-    isBare(primitive, side) {
-        return SIDES[side].some((name) => this.#bare.get(name)?.has(primitive))
+    isBare(primitive, side, rest = null) {
+        return SIDES[side].some((name) =>
+            rest
+                ? this.hasMask(name) && this.#leavesBare(primitive, rest, name)
+                : this.#bare.get(name)?.has(primitive)
+        )
     }
 
     /**

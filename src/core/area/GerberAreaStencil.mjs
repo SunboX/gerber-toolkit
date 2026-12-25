@@ -47,30 +47,51 @@ export class GerberAreaStencil {
      * @returns {{ inside: number[][][][], outside: number[][][][] }} Both parts.
      */
     split(image) {
+        return GerberAreaStencil.splitBy(image, [this])
+    }
+
+    /**
+     * Splits an image by the openings of several stencils and by further ones
+     * that are not worth a stencil. An image that lies completely on one side
+     * of the stencils is returned as it is.
+     * @param {number[][][][]} image Polygons in millimeters.
+     * @param {GerberAreaStencil[]} stencils Stencils.
+     * @param {number[][][][]} [openings] Further openings in millimeters.
+     * @returns {{ inside: number[][][][], outside: number[][][][] }} Both parts.
+     */
+    static splitBy(image, stencils, openings = []) {
         const box = GerberAreaGrid.bounds(image)
-        if (!box || !this.#root) return { inside: [], outside: image }
-        const frame = new GerberAreaFrame(
-            box.left - MARGIN,
-            box.bottom - MARGIN,
-            box.right + MARGIN,
-            box.top + MARGIN
-        )
-        GerberAreaStencil.#collect(this.#root, frame)
-        if (frame.isUniform) {
-            const isCovered = frame.coversAll()
-            frame.release()
-            return isCovered
-                ? { inside: image, outside: [] }
-                : { inside: [], outside: image }
-        }
         const drawing = new GerberAreaDrawing()
-        drawing.add(image, false)
+        drawing.add(openings, true)
         const edges = drawing.edges()
-        frame.appendTo(edges, true)
-        frame.release()
-        const sweep = new GerberAreaSweep(GerberAreaNoder.split(edges))
-        edges.release()
+        for (const stencil of box ? stencils : []) {
+            if (!stencil.#root) continue
+            const frame = new GerberAreaFrame(
+                box.left - MARGIN,
+                box.bottom - MARGIN,
+                box.right + MARGIN,
+                box.top + MARGIN
+            )
+            GerberAreaStencil.#collect(stencil.#root, frame)
+            const isCovered = frame.coversAll()
+            if (!frame.isUniform) frame.appendTo(edges, true)
+            frame.release()
+            if (isCovered) {
+                edges.release()
+                return { inside: image, outside: [] }
+            }
+        }
+        if (!edges.count) {
+            edges.release()
+            return { inside: [], outside: image }
+        }
         const { units } = GerberAreaGrid
+        const subject = new GerberAreaDrawing(edges)
+        subject.add(image, false)
+        const sweep = new GerberAreaSweep(
+            GerberAreaNoder.split(subject.edges())
+        )
+        edges.release()
         sweep.mark(GerberAreaSweep.SHARED)
         const inside = GerberAreaRings.polygons(sweep, units)
         sweep.mark(GerberAreaSweep.LEFT)

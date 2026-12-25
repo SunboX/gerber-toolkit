@@ -865,8 +865,10 @@ test('Gerber development baselines stay outside the published package', async ()
     const packed = JSON.parse(stdout)[0]
     const paths = packed.files.map((entry) => entry.path)
 
-    assert.equal(paths.includes('spec/api-baseline-v0.1.21.json'), false)
-    assert.equal(paths.includes('spec/feature-preservation.json'), false)
+    assert.deepEqual(
+        paths.filter((path) => path.startsWith('spec/')),
+        ['spec/library-scope.md']
+    )
     assert.equal(
         paths.some((path) => path.startsWith('benchmarks/')),
         false

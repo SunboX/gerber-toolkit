@@ -1,15 +1,15 @@
-import { GerberBlockShapes } from './core/gerber/GerberBlockShapes.mjs'
 import { GerberMaskOpeningClassifier } from './core/gerber/GerberMaskOpeningClassifier.mjs'
 import { GerberScene3dLayerClassifier } from './scene3d/GerberScene3dLayerClassifier.mjs'
 import { GerberScene3dCoordinateMapper } from './scene3d/GerberScene3dCoordinateMapper.mjs'
 import { GerberScene3dArcGeometry } from './scene3d/GerberScene3dArcGeometry.mjs'
+import { GerberScene3dDarkShapes } from './scene3d/GerberScene3dDarkShapes.mjs'
 import { GerberScene3dSilkscreenCutoutBuilder } from './scene3d/GerberScene3dSilkscreenCutoutBuilder.mjs'
 import { GerberScene3dDrillGeometryBuilder } from './scene3d/GerberScene3dDrillGeometryBuilder.mjs'
 import { GerberScene3dHoles } from './scene3d/GerberScene3dHoles.mjs'
 import { GerberScene3dOutlineContourResolver } from './scene3d/GerberScene3dOutlineContourResolver.mjs'
 import { GerberScene3dPadBuilder } from './scene3d/GerberScene3dPadBuilder.mjs'
 import { GerberScene3dPadOutlines } from './scene3d/GerberScene3dPadOutlines.mjs'
-import { GerberScene3dRegionCutoutResolver } from './scene3d/GerberScene3dRegionCutoutResolver.mjs'
+import { GerberScene3dSilkscreenShapes } from './scene3d/GerberScene3dSilkscreenShapes.mjs'
 export { PcbScene3dModelRegistry } from './scene3d/PcbScene3dModelRegistry.mjs'
 
 const MILS_PER_MM = 1000 / 25.4
@@ -303,111 +303,70 @@ export class PcbScene3dBuilder {
     }
 
     /**
-     * Appends copper primitives from one layer.
+     * Appends the copper of one layer.
      * @param {object} detail Scene detail accumulator.
      * @param {object} layer Source layer.
      * @param {{ side: 'top' | 'bottom' | 'both', holes: GerberScene3dHoles, outlines: GerberScene3dPadOutlines, mask: GerberMaskOpeningClassifier, board: object }} context Data that all shapes of the layer share.
      * @returns {void}
      */
     static #appendCopperLayer(detail, layer, context) {
-        const regionArtwork = GerberScene3dRegionCutoutResolver.createArtwork()
-
-        for (const primitive of layer.primitives || []) {
-            PcbScene3dBuilder.#appendCopperPrimitive(
-                detail,
-                primitive,
-                layer,
-                context,
-                regionArtwork
-            )
+        for (const entry of GerberScene3dDarkShapes.of(layer.primitives)) {
+            PcbScene3dBuilder.#appendCopperShape(detail, entry, layer, context)
         }
-
-        detail.polygons.push(
-            ...GerberScene3dRegionCutoutResolver.apply(regionArtwork)
-        )
     }
 
     /**
-     * Appends one copper primitive to the matching detail collection.
+     * Appends one copper shape to the matching detail collection. A track of
+     * which clear shapes have cut something off is an area.
      * @param {object} detail Scene detail accumulator.
-     * @param {object} primitive Source primitive.
+     * @param {import('./scene3d/GerberScene3dDarkShapes.mjs').DarkShape} entry Dark shape.
      * @param {object} layer Source layer.
      * @param {{ side: 'top' | 'bottom' | 'both', holes: GerberScene3dHoles, outlines: GerberScene3dPadOutlines, mask: GerberMaskOpeningClassifier, board: object }} context Data that all shapes of the layer share.
-     * @param {object | null} [regionArtwork] Region accumulator.
-     * @param {object} [source] Shape that the mask was compared with. A block holds its shapes before it turns them.
      * @returns {void}
      */
-    static #appendCopperPrimitive(
-        detail,
-        primitive,
-        layer,
-        context,
-        regionArtwork = null,
-        source = primitive
-    ) {
+    static #appendCopperShape(detail, { shape, placed, rest }, layer, context) {
         const { side, mask, board } = context
-        if (primitive?.shape === 'block') {
-            for (const { shape, placed } of GerberBlockShapes.of(primitive)) {
-                PcbScene3dBuilder.#appendCopperPrimitive(
-                    detail,
-                    placed,
-                    layer,
-                    context,
-                    regionArtwork,
-                    shape
-                )
+        if (placed?.type === 'flash') {
+            const pad = GerberScene3dPadBuilder.fromFlash(placed, context, rest)
+            if (pad) {
+                detail.pads.push({
+                    ...pad,
+                    ...PcbScene3dBuilder.#maskFields(shape, rest, side, mask)
+                })
             }
             return
         }
 
-        const isClear = PcbScene3dBuilder.#isClearPrimitive(primitive)
-        const opening = mask.isBare(source, side)
+        if (rest) {
+            for (const polygon of rest) {
+                const opening = mask.isBare(shape, side, [polygon])
+                    ? { solderMaskOpening: true }
+                    : {}
+                detail.polygons.push({
+                    ...PcbScene3dBuilder.#mapPolygon(polygon, layer, board),
+                    ...opening
+                })
+            }
+            return
+        }
+
+        const opening = mask.isBare(shape, side)
             ? { solderMaskOpening: true }
             : {}
-        if (primitive?.type === 'line') {
+        if (placed?.type === 'line') {
             detail.tracks.push({
-                ...PcbScene3dBuilder.#mapTrack(primitive, layer, board),
+                ...PcbScene3dBuilder.#mapTrack(placed, layer, board),
                 ...opening
             })
-            return
-        }
-
-        if (primitive?.type === 'arc') {
+        } else if (placed?.type === 'arc') {
             detail.arcs.push({
-                ...PcbScene3dBuilder.#mapCopperArc(primitive, layer, board),
+                ...PcbScene3dBuilder.#mapCopperArc(placed, layer, board),
                 ...opening
             })
-            return
-        }
-
-        if (primitive?.type === 'region') {
-            const region = {
-                ...PcbScene3dBuilder.#mapRegion(primitive, layer, board),
+        } else if (placed?.type === 'region') {
+            detail.polygons.push({
+                ...PcbScene3dBuilder.#mapRegion(placed, layer, board),
                 ...opening
-            }
-            if (isClear) {
-                GerberScene3dRegionCutoutResolver.appendClearRegion(
-                    regionArtwork,
-                    region.points
-                )
-            } else if (regionArtwork) {
-                GerberScene3dRegionCutoutResolver.appendDarkRegion(
-                    regionArtwork,
-                    region
-                )
-            } else {
-                detail.polygons.push(region)
-            }
-            return
-        }
-
-        // A flash that clears copper is no pad and has no hole of its own.
-        if (primitive?.type !== 'flash' || isClear) return
-        const pad = GerberScene3dPadBuilder.fromFlash(primitive, context)
-        if (pad) {
-            detail.pads.push({
-                ...pad,
-                ...PcbScene3dBuilder.#maskFields(source, side, mask)
             })
         }
     }
@@ -415,23 +374,28 @@ export class PcbScene3dBuilder {
     /**
      * States for every side of a pad with a mask file whether it is bare.
      * @param {object} primitive Source flash.
+     * @param {number[][][][] | null} rest Polygons in mm that clear shapes have left of it, or null for a whole pad.
      * @param {'top' | 'bottom' | 'both'} side Side of its copper.
      * @param {GerberMaskOpeningClassifier} mask Solder mask.
      * @returns {{ hasTopSolderMaskOpening?: boolean, hasBottomSolderMaskOpening?: boolean }}
      */
-    static #maskFields(primitive, side, mask) {
+    static #maskFields(primitive, rest, side, mask) {
         const fields = {}
         if (side !== 'bottom' && mask.hasMask('top')) {
-            fields.hasTopSolderMaskOpening = mask.isBare(primitive, 'top')
+            fields.hasTopSolderMaskOpening = mask.isBare(primitive, 'top', rest)
         }
         if (side !== 'top' && mask.hasMask('bottom')) {
-            fields.hasBottomSolderMaskOpening = mask.isBare(primitive, 'bottom')
+            fields.hasBottomSolderMaskOpening = mask.isBare(
+                primitive,
+                'bottom',
+                rest
+            )
         }
         return fields
     }
 
     /**
-     * Appends silkscreen primitives from one layer.
+     * Appends the silkscreen of one layer.
      * @param {object} detail Scene detail accumulator.
      * @param {object} layer Source layer.
      * @param {object} board Board metadata.
@@ -446,11 +410,14 @@ export class PcbScene3dBuilder {
                   ? [detail.silkscreen.top]
                   : [detail.silkscreen.top, detail.silkscreen.bottom]
 
-        for (const primitive of layer.primitives || []) {
+        for (const { shape, image } of GerberScene3dSilkscreenShapes.of(
+            layer.primitives
+        )) {
             for (const target of targets) {
-                PcbScene3dBuilder.#appendSilkscreenPrimitive(
+                PcbScene3dBuilder.#appendSilkscreenShape(
                     target,
-                    primitive,
+                    shape,
+                    image,
                     board
                 )
             }
@@ -458,81 +425,36 @@ export class PcbScene3dBuilder {
     }
 
     /**
-     * Appends one silkscreen primitive to one side.
+     * Appends one silkscreen shape to one side. Pieces of a stroke say so, and
+     * a viewer draws them exactly as wide as whole strokes.
      * @param {object} sideDetail Silkscreen side accumulator.
-     * @param {object} primitive Source primitive.
+     * @param {object} shape Line, arc, or region.
+     * @param {number[][][][] | null} image Polygons in mm that show the shape instead.
      * @param {object} board Board metadata.
      * @returns {void}
      */
-    static #appendSilkscreenPrimitive(sideDetail, primitive, board) {
-        if (primitive?.shape === 'block') {
-            for (const { placed } of GerberBlockShapes.of(primitive)) {
-                PcbScene3dBuilder.#appendSilkscreenPrimitive(
-                    sideDetail,
-                    placed,
-                    board
-                )
+    static #appendSilkscreenShape(sideDetail, shape, image, board) {
+        if (image) {
+            const origin = ['line', 'arc'].includes(shape?.type)
+                ? { isStroke: true }
+                : {}
+            for (const polygon of image) {
+                sideDetail.fills.push({
+                    ...PcbScene3dBuilder.#mapPolygon(polygon, null, board),
+                    ...origin
+                })
             }
-            return
-        }
-
-        if (PcbScene3dBuilder.#isClearPrimitive(primitive)) {
-            PcbScene3dBuilder.#appendSilkscreenCutout(
-                sideDetail,
-                primitive,
-                board
-            )
-            return
-        }
-
-        if (primitive?.type === 'line') {
-            sideDetail.tracks.push(PcbScene3dBuilder.#mapLine(primitive, board))
-            return
-        }
-
-        if (primitive?.type === 'arc') {
+        } else if (shape?.type === 'line') {
+            sideDetail.tracks.push(PcbScene3dBuilder.#mapLine(shape, board))
+        } else if (shape?.type === 'arc') {
             sideDetail.arcs.push(
-                PcbScene3dBuilder.#mapCopperArc(primitive, null, board)
+                PcbScene3dBuilder.#mapCopperArc(shape, null, board)
             )
-            return
-        }
-
-        if (primitive?.type === 'region') {
+        } else if (shape?.type === 'region') {
             sideDetail.fills.push(
-                PcbScene3dBuilder.#mapRegion(primitive, null, board)
+                PcbScene3dBuilder.#mapRegion(shape, null, board)
             )
         }
-    }
-
-    /**
-     * Appends a clear-polarity silkscreen primitive as a surface cutout.
-     * @param {object} sideDetail Silkscreen side accumulator.
-     * @param {object} primitive Source primitive.
-     * @param {object} board Board metadata.
-     * @returns {void}
-     */
-    static #appendSilkscreenCutout(sideDetail, primitive, board) {
-        if (primitive?.type !== 'region') {
-            return
-        }
-
-        const cutout = PcbScene3dBuilder.#mapRegion(
-            primitive,
-            null,
-            board
-        ).points
-        if (cutout.length >= 3) {
-            sideDetail.drillCutouts.push(cutout)
-        }
-    }
-
-    /**
-     * Returns true when a source primitive subtracts from the layer image.
-     * @param {object} primitive Source primitive.
-     * @returns {boolean}
-     */
-    static #isClearPrimitive(primitive) {
-        return String(primitive?.polarity || 'dark') === 'clear'
     }
 
     /**
@@ -677,6 +599,25 @@ export class PcbScene3dBuilder {
                   }
                 : {})
         }
+    }
+
+    /**
+     * Maps one polygon with its holes to a polygon detail record.
+     * @param {number[][][]} polygon Closed rings in mm, the outline first.
+     * @param {object | null} layer Source layer.
+     * @param {object} board Board metadata.
+     * @returns {object}
+     */
+    static #mapPolygon(polygon, layer, board) {
+        const [region, ...cutouts] = polygon.map((ring) =>
+            PcbScene3dBuilder.#mapRegion(
+                { points: ring.map(([x, y]) => ({ x, y })) },
+                layer,
+                board
+            )
+        )
+        const holes = cutouts.map((cutout) => cutout.points)
+        return holes.length ? { ...region, holes } : region
     }
 
     /**

@@ -75,6 +75,10 @@ to have the outline that their file states, and their holes have to stay in plac
 arcs of a drill file have to lie on their circle, whatever way the file states them, and
 a lifted tool must not cut.
 
+Clear shapes of scenes are tested with random layers of flashes, lines, arcs, areas, and
+blocks. At random points, a scene has to be dark where the last shape of the file that covers
+the point is dark. Both ways of cutting have to agree with this rule.
+
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable
 0.1.21 baseline. It enforces both relative regression limits and absolute time
@@ -89,4 +93,5 @@ The published runtime is held below a 900 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
 130 kB of source, the browser-safe ordered polygon compositor, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, development
-plans, and frozen development baselines remain excluded from the tarball.
+plans, designs of single changes, and frozen development baselines remain excluded from
+the tarball.

@@ -115,6 +115,10 @@ Version 0.4.16 lets clicks hit pads, holes, and areas only where they are drawn,
 the whole rectangle around them. See the
 [0.4.16 release notes](docs/release-notes-v0.4.16.md).
 
+Version 0.4.17 cuts clear shapes of every kind out of the copper and the silkscreen of 3D
+scenes and draws the flashes of the silkscreen. See the
+[0.4.17 release notes](docs/release-notes-v0.4.17.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -226,6 +230,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.17 release notes](docs/release-notes-v0.4.17.md)
 - [0.4.16 release notes](docs/release-notes-v0.4.16.md)
 - [0.4.15 release notes](docs/release-notes-v0.4.15.md)
 - [0.4.14 release notes](docs/release-notes-v0.4.14.md)
@@ -251,6 +256,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [Robust layer areas](spec/robust-layer-areas.md)
 - [Round stroke ends](spec/round-stroke-ends.md)
 - [Faster layer areas](spec/faster-layer-areas.md)
+- [Clear shapes in scenes](spec/clear-shapes-in-scenes.md)
 
 ## Development
 

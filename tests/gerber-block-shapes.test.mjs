@@ -272,7 +272,8 @@ test('What a block clears is no copper in scenes', () => {
         }
     }
 
-    assert.deepEqual(read('%LPD*%'), { pads: [[10, 5]], areas: [[12, 1]] })
-    // With clear polarity, only the shapes that clear are dark.
-    assert.deepEqual(read('%LPC*%'), { pads: [[11.5, 6.5]], areas: [[11, 0]] })
+    assert.deepEqual(read('%LPD*%'), { pads: [[10, 5]], areas: [[12, 2]] })
+    // With clear polarity, only the shapes that clear are dark. The pad that
+    // the block draws last cuts them.
+    assert.deepEqual(read('%LPC*%'), { pads: [[11.5, 6.5]], areas: [[11, 1]] })
 })
