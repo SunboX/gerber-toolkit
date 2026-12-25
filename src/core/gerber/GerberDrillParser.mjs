@@ -1,5 +1,19 @@
+import { GerberArcSampler } from './GerberArcSampler.mjs'
 import { GerberBounds } from './GerberBounds.mjs'
 import { GerberCoordinateParser } from './GerberCoordinateParser.mjs'
+
+/** Ways that a tool cuts by the digit of their G code. */
+const ROUTES = new Map([
+    ['1', { isArc: false }],
+    ['2', { isArc: true, clockwise: true }],
+    ['3', { isArc: true, clockwise: false }]
+])
+
+/** Plating by the X2 tool function that states it. */
+const TOOL_PLATING = new Map([
+    ['plated', true],
+    ['nonplated', false]
+])
 
 /**
  * Parses Excellon drill and routed-slot files into normalized drill hits.
@@ -42,7 +56,10 @@ export class GerberDrillParser {
             defaultPlated: plated,
             currentX: null,
             currentY: null,
-            routing: false,
+            route: null,
+            arc: {},
+            // Unknown until the file lowers its tool for the first time.
+            isToolDown: undefined,
             drills: [],
             diagnostics: [],
             bounds: new GerberBounds()
@@ -78,7 +95,7 @@ export class GerberDrillParser {
 
         if (GerberDrillParser.#applyToolDefinition(line, state)) return
         if (GerberDrillParser.#applyToolSelection(line, state)) return
-        if (GerberDrillParser.#applyRoutingControl(line, state)) return
+        if (GerberDrillParser.#applyToolPosition(line, state)) return
         if (GerberDrillParser.#applySlotCommand(line, state)) return
 
         GerberDrillParser.#applyCoordinateLine(line, state)
@@ -94,6 +111,18 @@ export class GerberDrillParser {
         const type = /^;\s*TYPE\s*=\s*(.+)$/iu.exec(line)
         if (type) {
             state.currentPlated = !/NON[\s_-]*PLATED/iu.test(type[1])
+            return
+        }
+
+        // A tool function counts for all tools that follow, until the file
+        // states another one or deletes it.
+        const tool =
+            /^;\s*#@!\s*T(?:A\.AperFunction,\s*(\w+).*|D(?:\.AperFunction)?)$/iu.exec(
+                line
+            )
+        if (tool) {
+            state.currentPlated =
+                TOOL_PLATING.get(tool[1]?.toLowerCase()) ?? state.defaultPlated
             return
         }
 
@@ -200,27 +229,34 @@ export class GerberDrillParser {
         if (!match) return false
 
         state.currentTool = GerberDrillParser.#toolCode(match[1])
+        state.route = null
         return true
     }
 
     /**
-     * Applies routed-slot start/end controls.
+     * Applies a command that lowers or lifts the routing tool.
      * @param {string} line Source line.
      * @param {object} state Parser state.
      * @returns {boolean}
      */
-    static #applyRoutingControl(line, state) {
-        if (/^M15$/iu.test(line)) {
-            state.routing = true
-            return true
-        }
+    static #applyToolPosition(line, state) {
+        const match = /^M1([4-7])$/iu.exec(line)
+        if (!match) return false
 
-        if (/^M16$/iu.test(line)) {
-            state.routing = false
-            return true
-        }
+        if (match[1] < '6') state.isToolDown = true
+        else GerberDrillParser.#liftTool(state)
+        return true
+    }
 
-        return false
+    /**
+     * Lifts the routing tool. Files that never lower it cut wherever they name
+     * a way, so its position stays unknown for them.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #liftTool(state) {
+        state.route = null
+        if (state.isToolDown) state.isToolDown = false
     }
 
     /**
@@ -257,46 +293,61 @@ export class GerberDrillParser {
     }
 
     /**
-     * Applies one coordinate-bearing drill line.
+     * Applies one coordinate-bearing drill line. A G code counts for the lines
+     * after it as well.
      * @param {string} line Source line.
      * @param {object} state Parser state.
      * @returns {void}
      */
     static #applyCoordinateLine(line, state) {
-        const point = GerberDrillParser.#parsePoint(line, state)
+        const [, code] = /^G0?([0-35])(?![0-9])/iu.exec(line) || []
+        if (code) state.route = ROUTES.get(code) || null
+        if (code === '5') GerberDrillParser.#liftTool(state)
+
+        const words = GerberDrillParser.#words(line)
+        const point = GerberDrillParser.#parsePoint(words, state)
         if (!point) return
 
-        if (GerberDrillParser.#isMoveCommand(line)) {
-            GerberDrillParser.#setCurrentPoint(state, point.x, point.y)
-            return
+        if (code !== '0') {
+            if (!state.isToolDown && !state.route) {
+                GerberDrillParser.#appendDrill(state, point.x, point.y)
+            } else if (state.isToolDown !== false) {
+                GerberDrillParser.#appendRoute(state, words, point)
+            }
         }
-
-        if (state.routing || GerberDrillParser.#isLinearRouteCommand(line)) {
-            GerberDrillParser.#appendSlot(state, point.x, point.y)
-            GerberDrillParser.#setCurrentPoint(state, point.x, point.y)
-            return
-        }
-
-        GerberDrillParser.#appendDrill(state, point.x, point.y)
         GerberDrillParser.#setCurrentPoint(state, point.x, point.y)
     }
 
     /**
-     * Parses a possibly omitted-axis coordinate line.
+     * Reads the coordinates and arc values of a line.
      * @param {string} line Source line.
+     * @returns {Map<string, string>} Values by their letter.
+     */
+    static #words(line) {
+        return new Map(
+            [...line.matchAll(/([XYIJA])([+-]?[0-9.]+)/giu)].map(
+                ([, letter, value]) => [letter.toUpperCase(), value]
+            )
+        )
+    }
+
+    /**
+     * Parses the point of a line. An omitted axis keeps its value, and a full
+     * circle can omit both.
+     * @param {Map<string, string>} words Values of the line.
      * @param {object} state Parser state.
      * @returns {{ x: number, y: number } | null}
      */
-    static #parsePoint(line, state) {
-        const xMatch = /X([+-]?[0-9.]+)/iu.exec(line)
-        const yMatch = /Y([+-]?[0-9.]+)/iu.exec(line)
-        if (!xMatch && !yMatch) return null
+    static #parsePoint(words, state) {
+        const isCircle =
+            state.route?.isArc && (words.has('I') || words.has('J'))
+        if (!words.has('X') && !words.has('Y') && !isCircle) return null
 
-        const x = xMatch
-            ? state.coordinateParser.parseX(xMatch[1])
+        const x = words.has('X')
+            ? state.coordinateParser.parseX(words.get('X'))
             : state.currentX
-        const y = yMatch
-            ? state.coordinateParser.parseY(yMatch[1])
+        const y = words.has('Y')
+            ? state.coordinateParser.parseY(words.get('Y'))
             : state.currentY
 
         return Number.isFinite(x) && Number.isFinite(y)
@@ -305,6 +356,62 @@ export class GerberDrillParser {
                   y: GerberDrillParser.#round(y)
               }
             : null
+    }
+
+    /**
+     * Appends the way of the tool to a point. An arc becomes a row of slots.
+     * @param {object} state Parser state.
+     * @param {Map<string, string>} words Values of the line.
+     * @param {{ x: number, y: number }} point End of the way.
+     * @returns {void}
+     */
+    static #appendRoute(state, words, point) {
+        const { currentX: x1, currentY: y1, route } = state
+        if (!Number.isFinite(x1) || !Number.isFinite(y1)) return
+
+        const way = { ...route, x1, y1, x2: point.x, y2: point.y }
+        const [, ...ends] = GerberArcSampler.points(
+            route?.isArc
+                ? {
+                      ...way,
+                      ...GerberDrillParser.#arcCenter(state, words, way)
+                  }
+                : way
+        )
+        for (const end of ends) {
+            const [x, y] = [end.x, end.y].map(GerberDrillParser.#round)
+            GerberDrillParser.#appendSlot(state, x, y)
+            GerberDrillParser.#setCurrentPoint(state, x, y)
+        }
+    }
+
+    /**
+     * Returns the way from the start of an arc to its center. A file states
+     * this way, or the radius of an arc that turns no further than half a
+     * circle. Arcs without either use the values of the arc before.
+     * @param {object} state Parser state.
+     * @param {Map<string, string>} words Values of the line.
+     * @param {{ x1: number, y1: number, x2: number, y2: number, clockwise: boolean }} way Ends and direction of the arc.
+     * @returns {{ i?: number, j?: number }} Way, which is empty without any values.
+     */
+    static #arcCenter(state, words, { x1, y1, x2, y2, clockwise }) {
+        const parse = (letter) =>
+            state.coordinateParser.parseOffset(words.get(letter)) || 0
+        if (words.has('A')) {
+            state.arc = { radius: Math.abs(parse('A')) }
+        } else if (words.has('I') || words.has('J')) {
+            state.arc = { i: parse('I'), j: parse('J') }
+        }
+        if (!('radius' in state.arc)) return state.arc
+
+        const [halfX, halfY] = [(x2 - x1) / 2, (y2 - y1) / 2]
+        const half = Math.hypot(halfX, halfY)
+        if (!(half > 0)) return {}
+        // Rounded coordinates can lie a little further apart than two radii.
+        const rise =
+            Math.sqrt(Math.max(state.arc.radius ** 2 - half ** 2, 0)) / half
+        const side = clockwise ? rise : -rise
+        return { i: halfX + side * halfY, j: halfY - side * halfX }
     }
 
     /**
@@ -393,24 +500,6 @@ export class GerberDrillParser {
                 plated: state.defaultPlated
             }
         )
-    }
-
-    /**
-     * Returns true when a line starts with an Excellon rapid move command.
-     * @param {string} line Source line.
-     * @returns {boolean}
-     */
-    static #isMoveCommand(line) {
-        return /^G0{1,2}(?![0-9])/iu.test(line)
-    }
-
-    /**
-     * Returns true when a line starts with a linear routed-slot command.
-     * @param {string} line Source line.
-     * @returns {boolean}
-     */
-    static #isLinearRouteCommand(line) {
-        return /^G0?1(?![0-9])/iu.test(line)
     }
 
     /**

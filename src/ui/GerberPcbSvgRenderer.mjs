@@ -135,7 +135,7 @@ export class GerberPcbSvgRenderer {
      * Renders one source layer.
      * @param {object} layer Source layer.
      * @param {'top' | 'bottom'} side Active board side.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @param {{ minX: number, minY: number, width: number, height: number }} bounds Render bounds.
      * @param {string} renderMode Active Gerber render mode.
      * @returns {string}
@@ -173,7 +173,7 @@ export class GerberPcbSvgRenderer {
     /**
      * Renders source primitives with Gerber dark/clear polarity composition.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @param {{ minX: number, minY: number, width: number, height: number }} bounds Render bounds.
      * @returns {string}
      */
@@ -232,7 +232,7 @@ export class GerberPcbSvgRenderer {
      * @param {{ primitives: object[], clearPrimitives: object[] }} segment Segment model.
      * @param {number} index Segment index.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @param {{ minX: number, minY: number, width: number, height: number }} bounds Render bounds.
      * @returns {string}
      */
@@ -307,7 +307,7 @@ export class GerberPcbSvgRenderer {
      * Renders one primitive.
      * @param {object} primitive Primitive model.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderPrimitive(primitive, layer, renderContext) {
@@ -416,7 +416,7 @@ export class GerberPcbSvgRenderer {
      * Renders one arc primitive.
      * @param {object} primitive Arc primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderArc(primitive, layer, renderContext) {
@@ -446,7 +446,7 @@ export class GerberPcbSvgRenderer {
      * Renders a region primitive.
      * @param {object} primitive Region primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderRegion(primitive, layer, renderContext) {
@@ -473,7 +473,7 @@ export class GerberPcbSvgRenderer {
      * Renders a rectangular flash.
      * @param {object} primitive Flash primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderRectFlash(primitive, layer, renderContext) {
@@ -504,7 +504,7 @@ export class GerberPcbSvgRenderer {
      * Renders a polygon flash.
      * @param {object} primitive Flash primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderPolygonFlash(primitive, layer, renderContext) {
@@ -545,7 +545,7 @@ export class GerberPcbSvgRenderer {
      * Renders an obround flash.
      * @param {object} primitive Flash primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderObroundFlash(primitive, layer, renderContext) {
@@ -581,7 +581,7 @@ export class GerberPcbSvgRenderer {
      * Renders an aperture macro flash.
      * @param {object} primitive Macro flash primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderMacroFlash(primitive, layer, renderContext) {
@@ -611,7 +611,7 @@ export class GerberPcbSvgRenderer {
      * Renders an aperture block flash.
      * @param {object} primitive Block flash primitive.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderBlockFlash(primitive, layer, renderContext) {
@@ -853,7 +853,7 @@ export class GerberPcbSvgRenderer {
      * @param {object} primitive Primitive model.
      * @param {string} extra Extra class names.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #primitiveClass(primitive, extra, layer, renderContext) {

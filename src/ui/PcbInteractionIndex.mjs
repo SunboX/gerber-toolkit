@@ -143,7 +143,7 @@ export class PcbInteractionIndex {
      * @param {object} layer Source layer.
      * @param {object} primitive Primitive.
      * @param {number} index Primitive index.
-     * @param {{ smallPlatedDrillCenters: Set<string> }} renderContext Render context.
+     * @param {object} renderContext Render context.
      * @returns {object}
      */
     static #primitiveItem(layer, primitive, index, renderContext) {

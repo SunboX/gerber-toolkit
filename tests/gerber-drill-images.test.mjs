@@ -8,59 +8,12 @@ import {
 } from '../src/legacy-renderers.mjs'
 import { PcbScene3dBuilder } from '../src/legacy-scene3d.mjs'
 import { ProjectLoader } from '../src/project.mjs'
+import { GerberFiles } from './helpers/GerberFiles.mjs'
 
 const PLATED = 'Plated,1,2,PTH,Mixed'
 const NON_PLATED = 'NonPlated,1,2,NPTH,Mixed'
 
-/**
- * Writes a file with Gerber commands in millimeters.
- * @param {string} fileFunction X2 file function, or an empty text.
- * @param {string[]} commands Apertures and drawing commands.
- * @returns {string} File.
- */
-function gerber(fileFunction, commands) {
-    return [
-        ...(fileFunction ? [`%TF.FileFunction,${fileFunction}*%`] : []),
-        '%FSLAX33Y33*%',
-        '%MOMM*%',
-        'G75*',
-        ...commands,
-        'M02*'
-    ].join('\n')
-}
-
-/**
- * Writes an Excellon file in millimeters.
- * @param {string} fileFunction X2 file function, or an empty text.
- * @param {string[]} tools Tool definitions.
- * @param {string[]} commands Drill commands.
- * @returns {string} File.
- */
-function excellon(fileFunction, tools, commands) {
-    return [
-        'M48',
-        ...(fileFunction ? [`; #@! TF.FileFunction,${fileFunction}`] : []),
-        'FMAT,2',
-        'METRIC',
-        ...tools,
-        '%',
-        'G90',
-        'G05',
-        ...commands,
-        'M30'
-    ].join('\n')
-}
-
-/**
- * Reads the only layer of a file.
- * @param {string} name File name.
- * @param {string} text File.
- * @returns {object} Layer.
- */
-function layerOf(name, text) {
-    return GerberParser.parseArrayBuffer(name, new TextEncoder().encode(text))
-        .pcb.fabrication.layers[0]
-}
+const { excellon, gerber, layer: layerOf } = GerberFiles
 
 /**
  * Returns the holes of a layer without the tools that only Excellon names.

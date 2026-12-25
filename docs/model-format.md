@@ -111,14 +111,26 @@ step-repeat instances receive distinct identities. This keeps CAM inspection
 and exact draw-run intent available without making native layout a hidden
 dependency of common consumers.
 
-Native 3D scenes classify plated drill barrels after copper flashes have been
-matched. The via `diameter` is the authored copper annulus diameter when one is
-available, with a physical barrel-wall fallback for drill-only holes.
-`isTentingTop` and `isTentingBottom` are side-specific: a side with solder-mask
-artwork is tented by default and is opened only when the via center lies inside
-a larger, same-side copper pad whose mask aperture opens that pad. Containment
-is evaluated in pad-local coordinates, so rotated and offset via-in-pad
-geometry retains its authored surface opening.
+Native 3D scenes hand every hole to one copper flash, also when the drill file rounds
+its place, up to a thousandth of an inch. The via `diameter` is the authored copper
+annulus diameter when one is available, with a physical barrel-wall fallback for
+drill-only holes.
+
+The solder-mask file of a side decides which copper is bare there, by the exact shapes
+of its openings:
+
+- A pad is bare when openings leave more than half of it free. Pads state this as
+  `hasTopSolderMaskOpening` and `hasBottomSolderMaskOpening`.
+- A via is covered (`isTentingTop`, `isTentingBottom`) unless the mask is open over its
+  hole.
+- A track, an arc, or an area states `solderMaskOpening` when it lies in openings as a
+  whole.
+- All copper of a side without a mask file is bare.
+
+Pads that are neither circles nor rectangles have their copper in `outlineRegions`, in
+mils around their `x` and `y`. Equal pads share one outline, so copy it before you change
+it. The hole of a pad may lie beside its `x` and `y` (`holeOffsetX`, `holeOffsetY`). This
+offset and `holeRotation` count in the axes of the board.
 
 ## Project envelope
 
@@ -160,6 +172,11 @@ or in the Gerber format. The content decides about the format, not the name.
 | Slot       | `type: 'slot'`, `x1`, `y1`, `x2`, `y2`, `diameter`, `plated` |
 
 - Holes of Excellon files also name their `tool`. Gerber files do not name one.
+- Excellon files mill ways with `G01`, `G02`, and `G03`. A straight way is a slot, and an
+  arc is a row of slots.
+- `plated` follows the last comment before the definition of a tool, such as
+  `;TYPE=NON_PLATED` or `; #@! TA.AperFunction,Plated,PTH,ComponentDrill`. Without one,
+  the file function or the name of the file decides.
 - In a Gerber file, a flashed circle is a round hole. A line and an oval flash are
   slots, and an arc is a row of slots.
 - Other shapes of such a file stay in `primitives`: rectangles, rings, macros,

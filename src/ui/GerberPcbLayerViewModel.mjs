@@ -1,3 +1,4 @@
+import { GerberDrillIndex } from '../core/gerber/GerberDrillIndex.mjs'
 import { GerberMaskOpeningClassifier } from '../core/gerber/GerberMaskOpeningClassifier.mjs'
 
 const ROLE_ORDER = [
@@ -119,31 +120,21 @@ export class GerberPcbLayerViewModel {
      * Builds render-time lookup data from the selected fabrication layers.
      * @param {object[]} layers Source layers selected for rendering.
      * @param {object[]} [sourceLayers] All source fabrication layers.
-     * @returns {{ smallPlatedDrillCenters: Set<string>, solderMaskOpeningPrimitives: WeakSet<object>, solderMaskSides: Set<string> }}
+     * @returns {{ viaHoles: GerberDrillIndex, solderMask: GerberMaskOpeningClassifier }}
      */
     static renderContext(layers, sourceLayers = layers) {
-        const smallPlatedDrillCenters = new Set()
-        for (const layer of Array.isArray(layers) ? layers : []) {
-            if (!GerberPcbLayerViewModel.isDrillLayer(layer)) continue
-            for (const drill of Array.isArray(layer.drills)
-                ? layer.drills
-                : []) {
-                if (
-                    drill?.type === 'slot' ||
-                    drill?.plated === false ||
-                    Number(drill?.diameter) > VIA_DRILL_MAX_DIAMETER
-                ) {
-                    continue
-                }
-                smallPlatedDrillCenters.add(
-                    GerberPcbLayerViewModel.#pointKey(drill.x, drill.y)
-                )
-            }
-        }
-
+        const drawnLayers = Array.isArray(layers) ? layers : []
         return {
-            smallPlatedDrillCenters,
-            ...GerberMaskOpeningClassifier.build(sourceLayers, layers)
+            viaHoles: new GerberDrillIndex(
+                drawnLayers
+                    .filter(GerberPcbLayerViewModel.isDrillLayer)
+                    .flatMap((layer) => layer.drills || [])
+                    .filter(GerberPcbLayerViewModel.#isViaHole)
+            ),
+            solderMask: GerberMaskOpeningClassifier.build(
+                sourceLayers,
+                drawnLayers
+            )
         }
     }
 
@@ -151,7 +142,7 @@ export class GerberPcbLayerViewModel {
      * Names the kind of object that a shape belongs to, as a viewer lists them.
      * @param {object} primitive Primitive model.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {{ viaHoles?: GerberDrillIndex }} renderContext Render context.
      * @returns {string | undefined} Kind such as `tracks` or `solder-mask`.
      */
     static objectKey(primitive, layer, renderContext) {
@@ -164,7 +155,7 @@ export class GerberPcbLayerViewModel {
      * Builds app palette classes for one primitive.
      * @param {object} primitive Primitive model.
      * @param {object} layer Source layer.
-     * @param {{ smallPlatedDrillCenters?: Set<string>, solderMaskOpeningPrimitives?: WeakSet<object>, solderMaskSides?: Set<string> }} [renderContext] Render context.
+     * @param {{ viaHoles?: GerberDrillIndex, solderMask?: GerberMaskOpeningClassifier }} [renderContext] Render context.
      * @returns {string}
      */
     static primitiveAppClasses(primitive, layer, renderContext = {}) {
@@ -264,7 +255,7 @@ export class GerberPcbLayerViewModel {
     /**
      * Names the kind of object that a copper shape belongs to.
      * @param {object} primitive Primitive model.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {{ viaHoles?: GerberDrillIndex }} renderContext Render context.
      * @returns {'tracks' | 'zones' | 'vias' | 'pads'}
      */
     static #copperObject(primitive, renderContext) {
@@ -300,7 +291,7 @@ export class GerberPcbLayerViewModel {
      * Returns true for a small drilled circular flash that should be styled like
      * the app's normal via rings.
      * @param {object} primitive Primitive model.
-     * @param {{ smallPlatedDrillCenters?: Set<string> }} renderContext Render context.
+     * @param {{ viaHoles?: GerberDrillIndex }} renderContext Render context.
      * @returns {boolean}
      */
     static #isSmallDrilledFlash(primitive, renderContext) {
@@ -312,10 +303,19 @@ export class GerberPcbLayerViewModel {
             return false
         }
 
-        return Boolean(
-            renderContext.smallPlatedDrillCenters?.has(
-                GerberPcbLayerViewModel.#pointKey(primitive.x, primitive.y)
-            )
+        return Boolean(renderContext.viaHoles?.at(primitive.x, primitive.y))
+    }
+
+    /**
+     * Checks whether a drill is as small as the hole of a via.
+     * @param {object} drill Drill hit or slot.
+     * @returns {boolean}
+     */
+    static #isViaHole(drill) {
+        return (
+            drill?.type !== 'slot' &&
+            drill?.plated !== false &&
+            Number(drill?.diameter) <= VIA_DRILL_MAX_DIAMETER
         )
     }
 
@@ -323,37 +323,16 @@ export class GerberPcbLayerViewModel {
      * Builds a same-side solder-mask visibility class for copper primitives.
      * @param {object} primitive Copper primitive.
      * @param {object} layer Copper source layer.
-     * @param {{ solderMaskOpeningPrimitives?: WeakSet<object>, solderMaskSides?: Set<string> }} renderContext Render context.
+     * @param {{ solderMask?: GerberMaskOpeningClassifier }} renderContext Render context.
      * @returns {string}
      */
     static #solderMaskAppClass(primitive, layer, renderContext) {
         const side = GerberPcbLayerViewModel.#layerSide(layer)
-        if (
-            !GerberMaskOpeningClassifier.hasSolderMaskForSide(
-                renderContext.solderMaskSides,
-                side
-            )
-        ) {
-            return ''
-        }
+        if (!renderContext.solderMask?.hasMask(side)) return ''
 
-        return renderContext.solderMaskOpeningPrimitives?.has(primitive)
+        return renderContext.solderMask.isBare(primitive, side)
             ? ' pcb-copper--mask-open'
             : ' pcb-copper--mask-covered'
-    }
-
-    /**
-     * Rounds a fabrication point into a stable lookup key.
-     * @param {number} x X coordinate.
-     * @param {number} y Y coordinate.
-     * @returns {string}
-     */
-    static #pointKey(x, y) {
-        return (
-            GerberPcbLayerViewModel.#round(Number(x || 0)) +
-            ':' +
-            GerberPcbLayerViewModel.#round(Number(y || 0))
-        )
     }
 
     /**

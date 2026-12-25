@@ -1,3 +1,5 @@
+import { GerberBoundsIndex } from '../core/gerber/GerberBoundsIndex.mjs'
+
 const DEFAULT_BARREL_WALL_MIL = 2.4
 const BARREL_WALL_FRACTION = 0.09
 const MIN_SEGMENT_LENGTH_MIL = 0.001
@@ -10,9 +12,11 @@ export class GerberScene3dDrillGeometryBuilder {
      * Applies drill cutouts and plated-hole barrels to scene detail.
      * @param {{ tracks?: object[], pads?: object[], vias?: object[] }} detail
      * Scene detail accumulator.
+     * @param {(hole: { x: number, y: number, diameter: number }, side: 'top' | 'bottom') => boolean} [isTented]
+     * Tells whether solder mask covers a round plated hole.
      * @returns {void}
      */
-    static apply(detail) {
+    static apply(detail, isTented = () => false) {
         const drillSpecs =
             GerberScene3dDrillGeometryBuilder.#buildDrillSpecs(detail)
         detail.tracks = GerberScene3dDrillGeometryBuilder.#splitTracks(
@@ -21,7 +25,8 @@ export class GerberScene3dDrillGeometryBuilder {
         )
         detail.vias = GerberScene3dDrillGeometryBuilder.#appendPlatedBarrels(
             detail.vias,
-            detail.pads
+            detail.pads,
+            isTented
         )
     }
 
@@ -64,8 +69,8 @@ export class GerberScene3dDrillGeometryBuilder {
      */
     static #primitiveDrillSpec(primitive) {
         const diameter = Number(primitive?.holeDiameter || 0)
-        const x = Number(primitive?.x || 0)
-        const y = Number(primitive?.y || 0)
+        const { x, y } =
+            GerberScene3dDrillGeometryBuilder.#holeCenter(primitive)
 
         if (diameter <= 0 || !Number.isFinite(x + y)) {
             return null
@@ -99,9 +104,56 @@ export class GerberScene3dDrillGeometryBuilder {
      * @returns {object[]}
      */
     static #splitTracks(tracks, drillSpecs) {
-        return (tracks || []).flatMap((track) =>
-            GerberScene3dDrillGeometryBuilder.#splitTrack(track, drillSpecs)
+        const index = new GerberBoundsIndex(
+            drillSpecs.map((drillSpec) => ({
+                drillSpec,
+                ...GerberScene3dDrillGeometryBuilder.#boundsAround(
+                    [drillSpec.x],
+                    [drillSpec.y],
+                    GerberScene3dDrillGeometryBuilder.#drillCutRadius(drillSpec)
+                )
+            }))
         )
+        return (tracks || []).flatMap((track) => {
+            const near = index.near(
+                GerberScene3dDrillGeometryBuilder.#boundsAround(
+                    [Number(track?.x1 || 0), Number(track?.x2 || 0)],
+                    [Number(track?.y1 || 0), Number(track?.y2 || 0)],
+                    GerberScene3dDrillGeometryBuilder.#halfTrackWidth(track)
+                )
+            )
+            return near.length
+                ? GerberScene3dDrillGeometryBuilder.#splitTrack(
+                      track,
+                      near.map((entry) => entry.drillSpec)
+                  )
+                : [track]
+        })
+    }
+
+    /**
+     * Returns the bounds of points with some distance around them.
+     * @param {number[]} x X of all points.
+     * @param {number[]} y Y of all points.
+     * @param {number} distance Distance.
+     * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
+     */
+    static #boundsAround(x, y, distance) {
+        return {
+            minX: Math.min(...x) - distance,
+            minY: Math.min(...y) - distance,
+            maxX: Math.max(...x) + distance,
+            maxY: Math.max(...y) + distance
+        }
+    }
+
+    /**
+     * Resolves half of the width that a track needs beside a hole.
+     * @param {object} track Copper track.
+     * @returns {number}
+     */
+    static #halfTrackWidth(track) {
+        return Math.max(Number(track?.width || 0), 1) / 2
     }
 
     /**
@@ -231,7 +283,7 @@ export class GerberScene3dDrillGeometryBuilder {
             return radius
         }
 
-        return radius + Math.max(Number(track?.width || 0), 1) / 2
+        return radius + GerberScene3dDrillGeometryBuilder.#halfTrackWidth(track)
     }
 
     /**
@@ -358,9 +410,11 @@ export class GerberScene3dDrillGeometryBuilder {
      * Appends explicit copper barrels for plated drilled holes.
      * @param {object[] | undefined} vias Existing via list.
      * @param {object[] | undefined} pads Pad list.
+     * @param {(hole: { x: number, y: number, diameter: number }, side: 'top' | 'bottom') => boolean} isTented
+     * Tells whether solder mask covers a hole.
      * @returns {object[]}
      */
-    static #appendPlatedBarrels(vias, pads) {
+    static #appendPlatedBarrels(vias, pads, isTented) {
         const output = [...(vias || [])]
         const seen = new Set(
             output.map((via) =>
@@ -383,19 +437,22 @@ export class GerberScene3dDrillGeometryBuilder {
                 continue
             }
 
-            const key = GerberScene3dDrillGeometryBuilder.#drillKey({
-                x: pad.x,
-                y: pad.y,
-                diameter: pad.holeDiameter,
-                slotLength: null
-            })
+            const hole = {
+                ...GerberScene3dDrillGeometryBuilder.#holeCenter(pad),
+                diameter: Number(pad.holeDiameter)
+            }
+            const key = GerberScene3dDrillGeometryBuilder.#drillKey(hole)
             if (seen.has(key)) {
                 continue
             }
 
             seen.add(key)
             output.push(
-                GerberScene3dDrillGeometryBuilder.#barrelViaFromPad(pad)
+                GerberScene3dDrillGeometryBuilder.#barrelViaFromPad(
+                    pad,
+                    hole,
+                    isTented
+                )
             )
         }
 
@@ -405,10 +462,13 @@ export class GerberScene3dDrillGeometryBuilder {
     /**
      * Builds one barrel-only via spec from a plated pad drill.
      * @param {object} pad Plated pad.
+     * @param {{ x: number, y: number, diameter: number }} hole Hole of the pad.
+     * @param {(hole: { x: number, y: number, diameter: number }, side: 'top' | 'bottom') => boolean} isTented
+     * Tells whether solder mask covers a hole.
      * @returns {object}
      */
-    static #barrelViaFromPad(pad) {
-        const holeDiameter = Number(pad?.holeDiameter || 0)
+    static #barrelViaFromPad(pad, hole, isTented) {
+        const holeDiameter = hole.diameter
         const wall = Math.max(
             holeDiameter * BARREL_WALL_FRACTION,
             DEFAULT_BARREL_WALL_MIL
@@ -423,16 +483,33 @@ export class GerberScene3dDrillGeometryBuilder {
         )
 
         return {
-            x: Number(pad?.x || 0),
-            y: Number(pad?.y || 0),
+            x: hole.x,
+            y: hole.y,
             diameter: GerberScene3dDrillGeometryBuilder.#roundMil(
                 Math.max(annulusDiameter, holeDiameter + wall * 2)
             ),
             holeDiameter,
             isPlated: true,
             barrelOnly: true,
-            isTentingTop: false,
-            isTentingBottom: false
+            isTentingTop: isTented(hole, 'top'),
+            isTentingBottom: isTented(hole, 'bottom')
+        }
+    }
+
+    /**
+     * Resolves the middle of the hole of a pad or via.
+     * @param {object} primitive Pad or via primitive.
+     * @returns {{ x: number, y: number }}
+     */
+    static #holeCenter(primitive) {
+        const roundMil = GerberScene3dDrillGeometryBuilder.#roundMil
+        return {
+            x: roundMil(
+                Number(primitive?.x || 0) + Number(primitive?.holeOffsetX || 0)
+            ),
+            y: roundMil(
+                Number(primitive?.y || 0) + Number(primitive?.holeOffsetY || 0)
+            )
         }
     }
 

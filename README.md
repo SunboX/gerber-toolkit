@@ -101,6 +101,11 @@ Version 0.4.13 draws every part of a macro pad in the color of its pad. Pads wit
 outline are no longer pale on the other side of a board. See the
 [0.4.13 release notes](docs/release-notes-v0.4.13.md).
 
+Version 0.4.14 shows bare copper wherever the solder-mask file is open, also over
+pads made of macros and over holes, draws pads of any form in 3D, and reads milled
+arcs and the plating of every tool from Excellon files. See the
+[0.4.14 release notes](docs/release-notes-v0.4.14.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -114,7 +119,7 @@ interaction, and native 3D APIs remain available from
   source attributes establish the ownership explicitly.
 - Preserves disjoint board outlines and cutouts, ordered dark/clear image
   composition, X2 `FilePolarity`, legacy `IPNEG`, aperture holes, macro/block
-  transforms, plated/non-plated hits, and straight routed slots.
+  transforms, plated/non-plated hits, and routed slots and arcs.
 - Reads drill files in the Excellon and in the Gerber format.
 - Loads `{ name, data }` entry arrays and expands ZIP entries internally with
   bounded entry, byte, compression-ratio, and path checks. A damaged file or an
@@ -210,6 +215,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.14 release notes](docs/release-notes-v0.4.14.md)
 - [0.4.13 release notes](docs/release-notes-v0.4.13.md)
 - [0.4.12 release notes](docs/release-notes-v0.4.12.md)
 - [0.4.11 release notes](docs/release-notes-v0.4.11.md)

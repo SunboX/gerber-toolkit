@@ -96,7 +96,12 @@ export class GerberScene3dSilkscreenCutoutBuilder {
                 side
             )
         if (surfaceCutout) {
-            return [surfaceCutout]
+            return pad.outlineRegions
+                ? GerberScene3dSilkscreenCutoutBuilder.#outlineCutouts(
+                      pad,
+                      side
+                  )
+                : [surfaceCutout]
         }
 
         const drillCutout =
@@ -124,11 +129,12 @@ export class GerberScene3dSilkscreenCutoutBuilder {
             'Y'
         )
 
+        // A pad states no size for a side without its copper.
         if (
             !Number.isFinite(x) ||
             !Number.isFinite(y) ||
-            width <= EPSILON ||
-            height <= EPSILON
+            !(width > EPSILON) ||
+            !(height > EPSILON)
         ) {
             return null
         }
@@ -163,17 +169,54 @@ export class GerberScene3dSilkscreenCutoutBuilder {
     }
 
     /**
+     * Builds a cutout for every region of a pad with an outline. The outline is
+     * stretched, so that its box has the clearance on all sides.
+     * @param {object} pad Scene pad.
+     * @param {'top' | 'bottom'} side Board side.
+     * @returns {(object | null)[]}
+     */
+    static #outlineCutouts(pad, side) {
+        const [scaleX, scaleY] = ['X', 'Y'].map(
+            (axis) =>
+                1 +
+                (CUTOUT_CLEARANCE_MIL * 2) /
+                    GerberScene3dSilkscreenCutoutBuilder.#sideSize(
+                        pad,
+                        side,
+                        axis
+                    )
+        )
+        const rotation = GerberScene3dSilkscreenCutoutBuilder.#radians(
+            pad.rotation
+        )
+        return pad.outlineRegions.map(([outline]) =>
+            GerberScene3dSilkscreenCutoutBuilder.#fromPoints(
+                outline.map(([x, y]) =>
+                    GerberScene3dSilkscreenCutoutBuilder.#rotatePoint(
+                        Number(pad.x),
+                        Number(pad.y),
+                        x * scaleX,
+                        y * scaleY,
+                        rotation
+                    )
+                )
+            )
+        )
+    }
+
+    /**
      * Builds a drill-only cutout for one pad.
      * @param {object} pad Scene pad.
      * @returns {object | null}
      */
     static #buildPadDrillCutout(pad) {
-        const x = Number(pad?.x)
-        const y = Number(pad?.y)
+        const x = Number(pad?.x) + Number(pad?.holeOffsetX || 0)
+        const y = Number(pad?.y) + Number(pad?.holeOffsetY || 0)
         const diameter = Number(pad?.holeDiameter || 0)
         const slotLength = Number(pad?.holeSlotLength || 0)
-        const rotation =
-            Number(pad?.rotation || 0) + Number(pad?.holeRotation || 0)
+        const rotation = Number(pad?.holeRotation || 0)
+        // Copper on the other side alone leaves this side whole.
+        if (!(diameter > 0)) return null
 
         if (Number(pad?.holeShape) === PAD_HOLE_SHAPE_SLOT) {
             return GerberScene3dSilkscreenCutoutBuilder.#slotCutout(

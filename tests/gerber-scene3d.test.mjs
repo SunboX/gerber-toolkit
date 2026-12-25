@@ -263,7 +263,8 @@ function createMaskOpenedPadDocument() {
 }
 
 /**
- * Builds paired plated drills where only one side intersects a larger pad.
+ * Builds two plated drills. The mask is open over the first one on the bottom,
+ * inside of a larger pad, and over the second one on the top.
  * @returns {object}
  */
 function createMaskClassifiedViaDocument() {
@@ -276,10 +277,13 @@ function createMaskClassifiedViaDocument() {
         { type: 'flash', shape: 'circle', x: 2, y: 2, diameter: 0.8 },
         { type: 'flash', shape: 'circle', x: 4, y: 2, diameter: 0.8 }
     ]
-    const viaOpenings = [
-        { type: 'flash', shape: 'circle', x: 2, y: 2, diameter: 1 },
-        { type: 'flash', shape: 'circle', x: 4, y: 2, diameter: 1 }
-    ]
+    const viaOpening = {
+        type: 'flash',
+        shape: 'circle',
+        x: 4,
+        y: 2,
+        diameter: 1
+    }
     const hostPad = {
         type: 'flash',
         shape: 'rect',
@@ -310,7 +314,7 @@ function createMaskClassifiedViaDocument() {
             fileName: 'sample-F_Mask.gts',
             role: 'top-soldermask',
             side: 'top',
-            primitives: structuredClone(viaOpenings),
+            primitives: [viaOpening],
             drills: []
         },
         {
@@ -318,7 +322,7 @@ function createMaskClassifiedViaDocument() {
             fileName: 'sample-B_Mask.gbs',
             role: 'bottom-soldermask',
             side: 'bottom',
-            primitives: [...structuredClone(viaOpenings), hostOpening],
+            primitives: [hostOpening],
             drills: []
         }
     )
@@ -854,13 +858,14 @@ test('PcbScene3dBuilder keeps clearance at Gerber drill-only holes', () => {
     assertSceneValue(splitTracks[1].x1, drillOnlyPad.x + clearance)
 })
 
-test('PcbScene3dBuilder maps matched Gerber slot holes in pad-local rotation', () => {
+test('PcbScene3dBuilder turns Gerber slots in the axes of the board', () => {
     const scene = PcbScene3dBuilder.build(createMatchedSlottedPadDocument())
     const pad = scene.detail.pads.find((candidate) => candidate.holeShape === 2)
 
     assert.ok(pad)
+    // The slot is vertical, whatever way its pad is turned.
     assert.equal(pad.rotation, 270)
-    assert.equal(pad.holeRotation, 0)
+    assert.equal(pad.holeRotation, 270)
     assert.equal(pad.holeSlotLength, 61.023622)
 })
 
@@ -869,8 +874,8 @@ test('PcbScene3dBuilder avoids double-rotating bare Gerber slot holes', () => {
     const pad = scene.detail.pads.find((candidate) => candidate.holeShape === 2)
 
     assert.ok(pad)
-    assert.equal(pad.rotation, 270)
-    assert.equal(pad.holeRotation, 0)
+    assert.equal(pad.rotation, 0)
+    assert.equal(pad.holeRotation, 270)
     assert.equal(pad.holeSlotLength, 78.740157)
 })
 
@@ -931,38 +936,41 @@ test('PcbScene3dBuilder exposes pads opened by Gerber solder mask apertures', ()
     assert.equal(coveredPad.hasTopSolderMaskOpening, false)
 })
 
-test('PcbScene3dBuilder tents vias except on sides inside opened pads', () => {
+test('PcbScene3dBuilder tents vias unless the mask is open over their hole', () => {
     const scene = PcbScene3dBuilder.build(createMaskClassifiedViaDocument())
-    const openedVia = scene.detail.vias.find(
-        (via) => Math.abs(via.x - 78.740157) <= 0.000001
+    const [viaInPad, openedVia] = [78.740157, 157.480315].map((x) =>
+        scene.detail.vias.find((via) => Math.abs(via.x - x) <= 0.000001)
     )
-    const tentedVia = scene.detail.vias.find(
-        (via) => Math.abs(via.x - 157.480315) <= 0.000001
-    )
-    const openedViaTopFlash = scene.detail.pads.find(
-        (pad) =>
-            Math.abs(pad.x - openedVia.x) <= 0.000001 &&
-            Math.abs(Number(pad.sizeTopX) - openedVia.diameter) <= 0.000001
-    )
-    const openedViaBottomFlash = scene.detail.pads.find(
-        (pad) =>
-            Math.abs(pad.x - openedVia.x) <= 0.000001 &&
-            Math.abs(Number(pad.sizeBottomX) - openedVia.diameter) <= 0.000001
-    )
-    const openedHostPad = scene.detail.pads.find(
-        (pad) =>
-            pad.hasBottomSolderMaskOpening === true &&
-            Number(pad.sizeBottomX) > openedVia.diameter
+    const flashesOf = (via) =>
+        scene.detail.pads.filter(
+            (pad) =>
+                Math.abs(pad.x - via.x) <= 0.000001 &&
+                Math.abs(pad.y - via.y) <= 0.000001
+        )
+    const hostPad = scene.detail.pads.find(
+        (pad) => Number(pad.sizeBottomX) > viaInPad.diameter
     )
 
-    assert.equal(openedVia.diameter, 31.496063)
-    assert.equal(openedVia.isTentingTop, true)
-    assert.equal(openedVia.isTentingBottom, false)
-    assert.equal(tentedVia.isTentingTop, true)
-    assert.equal(tentedVia.isTentingBottom, true)
-    assert.equal(openedViaTopFlash.hasTopSolderMaskOpening, false)
-    assert.equal(openedViaBottomFlash.hasBottomSolderMaskOpening, false)
-    assert.equal(openedHostPad.hasBottomSolderMaskOpening, true)
+    assert.equal(viaInPad.diameter, 31.496063)
+    assert.equal(viaInPad.isTentingTop, true)
+    assert.equal(viaInPad.isTentingBottom, false)
+    assert.equal(openedVia.isTentingTop, false)
+    assert.equal(openedVia.isTentingBottom, true)
+    // The copper around a hole follows the mask as well.
+    assert.deepEqual(
+        [viaInPad, openedVia].map((via) =>
+            flashesOf(via).map(
+                (pad) =>
+                    pad.hasTopSolderMaskOpening ??
+                    pad.hasBottomSolderMaskOpening
+            )
+        ),
+        [
+            [false, true],
+            [true, false]
+        ]
+    )
+    assert.equal(hostPad.hasBottomSolderMaskOpening, true)
 })
 
 test('PcbScene3dBuilder maps clear Gerber copper regions to pour holes', () => {

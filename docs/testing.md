@@ -17,7 +17,7 @@ compatibility API, renderer and 3D behavior, packed-install conformance, and
 provenance-bound feature evidence.
 Fidelity regressions cover ordered polarity, physical board domains,
 solder-mask coverage, X2 ownership, aperture/macro/block geometry, modal Gerber
-operations, arc extrema, Excellon units/slots, descriptor-safe inputs, and
+operations, arc extrema, Excellon units, slots, and arcs, descriptor-safe inputs, and
 worker/direct byte ownership. Outline-specific coverage includes D02-separated
 frames, step-repeat draw-run identity, transparent containment nodes, concave
 crossings, 140,000-segment chain flattening, and bounded 8,000/16,000-segment
@@ -59,9 +59,14 @@ that gives a row for every report. The files come one after the other and then t
 board, the work never goes back, no single step is a large part of it, and a listener
 does not change the result.
 
-Mask openings are looked up by place. Tests compare that lookup with a check of
-all openings and count how many openings it meets, which does not depend on the
-load of the computer.
+Shapes are looked up by place. Tests compare that lookup with a check of all shapes and
+count how many shapes it meets, which does not depend on the load of the computer.
+
+Bare copper is tested with mask files whose openings are macros, polygons, blocks, and
+rows of shapes, and with mask that is drawn again over an opening. Pads of any form have
+to have the outline that their file states, and their holes have to stay in place. The
+arcs of a drill file have to lie on their circle, whatever way the file states them, and
+a lifted tool must not cut.
 
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable

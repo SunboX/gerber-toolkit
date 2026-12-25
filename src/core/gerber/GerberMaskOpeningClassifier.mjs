@@ -1,363 +1,303 @@
-import { GerberMaskOpeningIndex } from './GerberMaskOpeningIndex.mjs'
+import { GerberCircuitJsonCopperImageProjector } from '../../convergence/GerberCircuitJsonCopperImageProjector.mjs'
+import { GerberCircuitJsonMacroImages } from '../../convergence/GerberCircuitJsonMacroImages.mjs'
+import { GerberAreaOperation } from '../area/GerberAreaOperation.mjs'
+import { GerberBoundsIndex } from './GerberBoundsIndex.mjs'
 
 /**
- * Classifies Gerber copper primitives against same-side solder-mask apertures.
+ * Width in millimeters up to which the edge of bare copper may lie below the
+ * mask. Files round their numbers, and round shapes have straight sides.
+ */
+const TOLERANCE = 0.0127
+
+const SIDES = { top: ['top'], bottom: ['bottom'], both: ['top', 'bottom'] }
+
+/**
+ * Tells which copper the solder mask leaves bare. Mask files draw the openings,
+ * so copper is compared with the exact shapes of the same side.
  */
 export class GerberMaskOpeningClassifier {
+    /** @type {Map<string, GerberBoundsIndex>} Openings by side. */
+    #openings = new Map()
+    /** @type {Map<string, WeakSet<object>>} Bare shapes by side. */
+    #bare = new Map()
+
     /**
-     * Builds a primitive lookup for copper that is opened by solder mask.
+     * Compares copper with the solder mask.
      * @param {object[]} layers Source fabrication layers.
-     * @param {object[]} [drawnLayers] Layers whose copper is looked up.
-     * @returns {{ solderMaskOpeningPrimitives: WeakSet<object>, solderMaskSides: Set<string> }}
+     * @param {object[]} [drawnLayers] Layers whose copper is compared.
+     * @returns {GerberMaskOpeningClassifier}
      */
     static build(layers, drawnLayers = layers) {
-        const openings = GerberMaskOpeningClassifier.#buildOpenings(layers)
-        const solderMaskSides = new Set(
-            openings.flatMap((opening) =>
-                GerberMaskOpeningClassifier.#sideList(opening.side)
-            )
-        )
-        const solderMaskOpeningPrimitives = new WeakSet()
-
-        for (const layer of drawnLayers || []) {
-            if (!GerberMaskOpeningClassifier.#isCopperLayer(layer)) {
-                continue
-            }
-
-            const side = GerberMaskOpeningClassifier.#layerSide(layer)
-            const index = new GerberMaskOpeningIndex(
-                openings
-                    .filter((opening) =>
-                        GerberMaskOpeningClassifier.#sidesMatch(
-                            opening.side,
-                            side
-                        )
-                    )
-                    .map((opening) => opening.bounds)
-            )
-
-            for (const primitive of GerberMaskOpeningClassifier.#flattenPrimitives(
-                layer.primitives
-            )) {
-                const bounds =
-                    GerberMaskOpeningClassifier.#primitiveBounds(primitive)
-                if (bounds && index.holds(bounds)) {
-                    solderMaskOpeningPrimitives.add(primitive)
-                }
-            }
-        }
-
-        return { solderMaskOpeningPrimitives, solderMaskSides }
+        const mask = new GerberMaskOpeningClassifier()
+        GerberCircuitJsonMacroImages.during(() => {
+            mask.#readOpenings(layers || [])
+            for (const layer of drawnLayers || []) mask.#compareLayer(layer)
+        })
+        return mask
     }
 
     /**
-     * Checks whether a copper layer side has solder-mask aperture data.
-     * @param {Set<string> | undefined} solderMaskSides Sides with mask layers.
-     * @param {'top' | 'bottom' | 'both'} side Copper layer side.
+     * Checks whether a side has a mask file. A file without a single opening
+     * covers its whole side.
+     * @param {'top' | 'bottom' | 'both'} side Board side.
      * @returns {boolean}
      */
-    static hasSolderMaskForSide(solderMaskSides, side) {
-        if (!(solderMaskSides instanceof Set) || !solderMaskSides.size) {
+    hasMask(side) {
+        return SIDES[side].some((name) => this.#openings.has(name))
+    }
+
+    /**
+     * Checks whether the mask leaves a shape bare.
+     * @param {object} primitive Shape of a compared layer, or a part of a block.
+     * @param {'top' | 'bottom' | 'both'} side Board side.
+     * @returns {boolean}
+     */
+    isBare(primitive, side) {
+        return SIDES[side].some((name) => this.#bare.get(name)?.has(primitive))
+    }
+
+    /**
+     * Checks whether the mask is open over a round hole.
+     * @param {{ x: number, y: number, diameter: number }} hole Hole in millimeters.
+     * @param {'top' | 'bottom'} side Board side.
+     * @returns {boolean}
+     */
+    isOpenOver({ x, y, diameter }, side) {
+        const circle = { type: 'flash', shape: 'circle', x, y, diameter }
+        return (
+            this.hasMask(side) &&
+            this.#leavesBare(
+                circle,
+                GerberMaskOpeningClassifier.#image(circle),
+                side
+            )
+        )
+    }
+
+    /**
+     * Collects the openings of all mask files.
+     * @param {object[]} layers Source fabrication layers.
+     * @returns {void}
+     */
+    #readOpenings(layers) {
+        const openings = new Map()
+        for (const layer of layers) {
+            if (!String(layer?.role || '').includes('soldermask')) continue
+            const found = GerberMaskOpeningClassifier.#layerOpenings(
+                layer.primitives || []
+            )
+            for (const side of GerberMaskOpeningClassifier.#sides(layer)) {
+                openings.set(side, (openings.get(side) || []).concat(found))
+            }
+        }
+        for (const [side, found] of openings) {
+            this.#openings.set(side, new GerberBoundsIndex(found))
+            this.#bare.set(side, new WeakSet())
+        }
+    }
+
+    /**
+     * Compares the shapes of one copper layer with the mask of its side.
+     * @param {object} layer Source layer.
+     * @returns {void}
+     */
+    #compareLayer(layer) {
+        if (!/(?:^|-)?copper$/u.test(String(layer?.role || ''))) return
+        const sides = GerberMaskOpeningClassifier.#sides(layer).filter((side) =>
+            this.#openings.has(side)
+        )
+        if (!sides.length) return
+
+        for (const { shape, placed } of GerberMaskOpeningClassifier.#shapes(
+            layer.primitives
+        )) {
+            const image = GerberMaskOpeningClassifier.#image(placed)
+            for (const side of sides) {
+                if (this.#leavesBare(shape, image, side)) {
+                    this.#bare.get(side).add(shape)
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks whether the mask of a side leaves an image bare. A pad counts as
+     * bare when most of it is, because the mask often covers its edge. A track
+     * or an area has to lie in openings completely.
+     * @param {object} shape Shape that the image shows.
+     * @param {number[][][][]} image Image of the shape.
+     * @param {string} side Board side with a mask.
+     * @returns {boolean}
+     */
+    #leavesBare(shape, image, side) {
+        if (!image.length) return false
+        const near = this.#openings
+            .get(side)
+            .near(GerberMaskOpeningClassifier.#bounds(image))
+        if (!near.length) return false
+
+        const isPad = shape.type === 'flash'
+        if (!isPad && GerberMaskOpeningClassifier.#leaves(image, near)) {
             return false
         }
+        try {
+            const covered = GerberAreaOperation.difference(
+                image,
+                near.map((opening) => opening.polygon)
+            )
+            return isPad
+                ? GerberMaskOpeningClassifier.#measure(covered).area <
+                      GerberMaskOpeningClassifier.#measure(image).area / 2
+                : covered.every((polygon) => {
+                      const { area, length } =
+                          GerberMaskOpeningClassifier.#measure([polygon])
+                      return 2 * area <= TOLERANCE * length
+                  })
+        } catch {
+            return false
+        }
+    }
 
-        return GerberMaskOpeningClassifier.#sideList(side).some((candidate) =>
-            solderMaskSides.has(candidate)
+    /**
+     * Checks whether a corner of an image lies beside all openings. Most tracks
+     * and areas only touch some openings, so this saves the exact comparison.
+     * @param {number[][][][]} image Image.
+     * @param {{ minX: number, minY: number, maxX: number, maxY: number }[]} openings Openings with their bounds.
+     * @returns {boolean}
+     */
+    static #leaves(image, openings) {
+        return image.some(([outline]) =>
+            outline.some(([x, y]) =>
+                openings.every(
+                    ({ minX, minY, maxX, maxY }) =>
+                        x < minX - TOLERANCE ||
+                        x > maxX + TOLERANCE ||
+                        y < minY - TOLERANCE ||
+                        y > maxY + TOLERANCE
+                )
+            )
         )
     }
 
     /**
-     * Builds side-aware solder-mask aperture bounds.
-     * @param {object[]} layers Source fabrication layers.
-     * @returns {{ side: 'top' | 'bottom' | 'both', bounds: object }[]}
+     * Returns the openings that a mask layer draws.
+     * @param {object[]} primitives Shapes of the layer.
+     * @returns {{ polygon: number[][][], minX: number, minY: number, maxX: number, maxY: number }[]} Openings with their bounds.
      */
-    static #buildOpenings(layers) {
-        const openings = []
-
-        for (const layer of layers || []) {
-            if (!GerberMaskOpeningClassifier.#isSolderMaskLayer(layer)) {
-                continue
-            }
-
-            const side = GerberMaskOpeningClassifier.#layerSide(layer)
-            for (const primitive of GerberMaskOpeningClassifier.#flattenPrimitives(
-                layer.primitives
-            )) {
-                if (String(primitive?.polarity || 'dark') === 'clear') {
-                    continue
-                }
-
-                const bounds =
-                    GerberMaskOpeningClassifier.#primitiveBounds(primitive)
-                if (bounds) {
-                    openings.push({ side, bounds })
-                }
-            }
-        }
-
-        return openings
+    static #layerOpenings(primitives) {
+        const projector = GerberCircuitJsonCopperImageProjector
+        const polygons = projector.requiresComposition(primitives)
+            ? projector.compose(primitives, {
+                  area: GerberMaskOpeningClassifier.#computed
+              })
+            : primitives.flatMap(GerberMaskOpeningClassifier.#image)
+        return polygons.map((polygon) => ({
+            polygon,
+            ...GerberMaskOpeningClassifier.#bounds([polygon])
+        }))
     }
 
     /**
-     * Flattens block apertures into renderable child primitives.
-     * @param {object[] | undefined} primitives Source primitive list.
-     * @returns {object[]}
+     * Lists the shapes of a layer. The parts of a block are shapes of their own
+     * and lie where their block puts them.
+     * @param {object[] | undefined} primitives Source primitives.
+     * @param {(primitive: object) => object} [place] Puts a part into its block.
+     * @returns {Iterable<{ shape: object, placed: object }>}
      */
-    static #flattenPrimitives(primitives) {
-        return (primitives || []).flatMap((primitive) => {
-            if (primitive?.shape === 'block') {
-                return GerberMaskOpeningClassifier.#flattenPrimitives(
-                    primitive.primitives
+    static *#shapes(primitives, place = (primitive) => primitive) {
+        for (const shape of primitives || []) {
+            if (shape?.shape === 'block') {
+                yield* GerberMaskOpeningClassifier.#shapes(
+                    shape.primitives,
+                    (part) => place({ ...shape, primitives: [part] })
                 )
+            } else if (shape) {
+                yield { shape, placed: place(shape) }
             }
-
-            return [primitive]
-        })
+        }
     }
 
     /**
-     * Resolves conservative source-unit bounds for one primitive.
+     * Returns the image of a shape.
      * @param {object} primitive Source primitive.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
+     * @returns {number[][][][]} Polygons, or none for a damaged shape.
      */
-    static #primitiveBounds(primitive) {
-        if (primitive?.type === 'line') {
-            const halfWidth = Math.max(Number(primitive.width || 0), 0) / 2
-            return GerberMaskOpeningClassifier.#expandBounds(
-                {
-                    minX: Math.min(Number(primitive.x1), Number(primitive.x2)),
-                    minY: Math.min(Number(primitive.y1), Number(primitive.y2)),
-                    maxX: Math.max(Number(primitive.x1), Number(primitive.x2)),
-                    maxY: Math.max(Number(primitive.y1), Number(primitive.y2))
-                },
-                halfWidth
-            )
-        }
-
-        if (primitive?.type === 'arc') {
-            return GerberMaskOpeningClassifier.#arcBounds(primitive)
-        }
-
-        if (primitive?.type === 'region') {
-            return GerberMaskOpeningClassifier.#pointBounds(primitive.points)
-        }
-
-        return GerberMaskOpeningClassifier.#flashBounds(primitive)
+    static #image(primitive) {
+        return GerberMaskOpeningClassifier.#computed(() =>
+            GerberCircuitJsonCopperImageProjector.primitiveGeometry(primitive)
+        )
     }
 
     /**
-     * Resolves conservative bounds for one arc primitive.
-     * @param {object} primitive Arc primitive.
-     * @returns {object | null}
+     * Runs a computation. Shapes with damaged numbers are left out.
+     * @param {() => number[][][][]} compute Computation.
+     * @returns {number[][][][]}
      */
-    static #arcBounds(primitive) {
-        const center = GerberMaskOpeningClassifier.#arcCenter(primitive)
-        if (!center) {
-            return GerberMaskOpeningClassifier.#primitiveBounds({
-                type: 'line',
-                x1: primitive?.x1,
-                y1: primitive?.y1,
-                x2: primitive?.x2,
-                y2: primitive?.y2,
-                width: primitive?.width
+    static #computed(compute) {
+        try {
+            return compute()
+        } catch {
+            return []
+        }
+    }
+
+    /**
+     * Returns the bounds of an image.
+     * @param {number[][][][]} image Image.
+     * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
+     */
+    static #bounds(image) {
+        const bounds = {
+            minX: Infinity,
+            minY: Infinity,
+            maxX: -Infinity,
+            maxY: -Infinity
+        }
+        for (const [outline] of image) {
+            for (const [x, y] of outline) {
+                if (x < bounds.minX) bounds.minX = x
+                if (y < bounds.minY) bounds.minY = y
+                if (x > bounds.maxX) bounds.maxX = x
+                if (y > bounds.maxY) bounds.maxY = y
+            }
+        }
+        return bounds
+    }
+
+    /**
+     * Measures an image.
+     * @param {number[][][][]} image Image.
+     * @returns {{ area: number, length: number }} Area and length of all edges.
+     */
+    static #measure(image) {
+        let area = 0
+        let length = 0
+        for (const polygon of image) {
+            polygon.forEach((ring, index) => {
+                let doubled = 0
+                for (let corner = 1; corner < ring.length; corner += 1) {
+                    const [x1, y1] = ring[corner - 1]
+                    const [x2, y2] = ring[corner]
+                    doubled += x1 * y2 - x2 * y1
+                    length += Math.hypot(x2 - x1, y2 - y1)
+                }
+                // The first ring is the outline, the others are holes.
+                area += ((index ? -1 : 1) * Math.abs(doubled)) / 2
             })
         }
-
-        const radius =
-            center.radius + Math.max(Number(primitive?.width || 0), 0) / 2
-        return GerberMaskOpeningClassifier.#expandBounds(
-            {
-                minX: center.x - radius,
-                minY: center.y - radius,
-                maxX: center.x + radius,
-                maxY: center.y + radius
-            },
-            0
-        )
+        return { area, length }
     }
 
     /**
-     * Resolves an arc center from common Gerber center-offset fields.
-     * @param {object} primitive Arc primitive.
-     * @returns {{ x: number, y: number, radius: number } | null}
-     */
-    static #arcCenter(primitive) {
-        const explicitCenter = {
-            x: Number(primitive?.cx),
-            y: Number(primitive?.cy),
-            radius: Number(primitive?.radius)
-        }
-        if (
-            Number.isFinite(
-                explicitCenter.x + explicitCenter.y + explicitCenter.radius
-            )
-        ) {
-            return explicitCenter
-        }
-
-        const x1 = Number(primitive?.x1)
-        const y1 = Number(primitive?.y1)
-        const i = Number(primitive?.i ?? 0)
-        const j = Number(primitive?.j ?? 0)
-        if (!Number.isFinite(x1 + y1 + i + j)) {
-            return null
-        }
-
-        return {
-            x: x1 + i,
-            y: y1 + j,
-            radius: Math.hypot(i, j)
-        }
-    }
-
-    /**
-     * Resolves point-list bounds.
-     * @param {{ x?: number, y?: number }[] | undefined} points Point list.
-     * @returns {object | null}
-     */
-    static #pointBounds(points) {
-        if (!Array.isArray(points) || !points.length) {
-            return null
-        }
-
-        return points.reduce(
-            (bounds, point) => ({
-                minX: Math.min(bounds.minX, Number(point?.x)),
-                minY: Math.min(bounds.minY, Number(point?.y)),
-                maxX: Math.max(bounds.maxX, Number(point?.x)),
-                maxY: Math.max(bounds.maxY, Number(point?.y))
-            }),
-            {
-                minX: Infinity,
-                minY: Infinity,
-                maxX: -Infinity,
-                maxY: -Infinity
-            }
-        )
-    }
-
-    /**
-     * Resolves flashed aperture bounds.
-     * @param {object} primitive Flash primitive.
-     * @returns {object | null}
-     */
-    static #flashBounds(primitive) {
-        const dimensions =
-            GerberMaskOpeningClassifier.#flashDimensions(primitive)
-        const x = Number(primitive?.x)
-        const y = Number(primitive?.y)
-        if (!dimensions || !Number.isFinite(x + y)) {
-            return null
-        }
-
-        return {
-            minX: x - dimensions.width / 2,
-            minY: y - dimensions.height / 2,
-            maxX: x + dimensions.width / 2,
-            maxY: y + dimensions.height / 2
-        }
-    }
-
-    /**
-     * Resolves rough flashed aperture dimensions.
-     * @param {object} primitive Flash primitive.
-     * @returns {{ width: number, height: number } | null}
-     */
-    static #flashDimensions(primitive) {
-        if (primitive?.shape === 'circle' || primitive?.shape === 'polygon') {
-            const diameter = Number(primitive.diameter)
-            return Number.isFinite(diameter)
-                ? { width: diameter, height: diameter }
-                : null
-        }
-
-        if (primitive?.shape === 'rect' || primitive?.shape === 'obround') {
-            const width = Number(primitive.width)
-            const height = Number(primitive.height)
-            return Number.isFinite(width + height) ? { width, height } : null
-        }
-
-        return null
-    }
-
-    /**
-     * Expands bounds by symmetric padding.
-     * @param {object} bounds Base bounds.
-     * @param {number} padding Padding amount.
-     * @returns {object | null}
-     */
-    static #expandBounds(bounds, padding) {
-        if (
-            !Number.isFinite(
-                bounds.minX + bounds.minY + bounds.maxX + bounds.maxY
-            )
-        ) {
-            return null
-        }
-
-        const safePadding = Math.max(Number(padding || 0), 0)
-        return {
-            minX: bounds.minX - safePadding,
-            minY: bounds.minY - safePadding,
-            maxX: bounds.maxX + safePadding,
-            maxY: bounds.maxY + safePadding
-        }
-    }
-
-    /**
-     * Checks whether a source layer contains solder-mask aperture artwork.
+     * Resolves the board sides of a layer.
      * @param {object} layer Source layer.
-     * @returns {boolean}
+     * @returns {string[]}
      */
-    static #isSolderMaskLayer(layer) {
-        return String(layer?.role || '').includes('soldermask')
-    }
-
-    /**
-     * Checks whether a source layer contains copper artwork.
-     * @param {object} layer Source layer.
-     * @returns {boolean}
-     */
-    static #isCopperLayer(layer) {
-        return /(?:^|-)?copper$/u.test(String(layer?.role || ''))
-    }
-
-    /**
-     * Resolves a layer side from explicit metadata or role prefix.
-     * @param {object} layer Source layer.
-     * @returns {'top' | 'bottom' | 'both'}
-     */
-    static #layerSide(layer) {
-        if (layer?.side === 'top' || layer?.side === 'bottom') {
-            return layer.side
-        }
-
+    static #sides(layer) {
         const role = String(layer?.role || '')
-        if (role.startsWith('bottom-')) return 'bottom'
-        if (role.startsWith('top-')) return 'top'
-        return 'both'
-    }
-
-    /**
-     * Checks whether two layer sides can interact.
-     * @param {'top' | 'bottom' | 'both'} maskSide Mask side.
-     * @param {'top' | 'bottom' | 'both'} copperSide Copper side.
-     * @returns {boolean}
-     */
-    static #sidesMatch(maskSide, copperSide) {
-        return GerberMaskOpeningClassifier.#sideList(maskSide).some((side) =>
-            GerberMaskOpeningClassifier.#sideList(copperSide).includes(side)
+        const [side] = [layer?.side, role.split('-')[0]].filter(
+            (name) => name === 'top' || name === 'bottom'
         )
-    }
-
-    /**
-     * Expands a side token into concrete board sides.
-     * @param {'top' | 'bottom' | 'both'} side Side token.
-     * @returns {('top' | 'bottom')[]}
-     */
-    static #sideList(side) {
-        if (side === 'bottom') return ['bottom']
-        if (side === 'top') return ['top']
-        return ['top', 'bottom']
+        return SIDES[side || 'both']
     }
 }
