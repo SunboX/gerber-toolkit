@@ -185,11 +185,11 @@ test('GerberPcbSvgRenderer paints surface copper regions as solid copper', () =>
 
     assert.match(
         markup,
-        /\.pcb-copper--surface \.gerber-region,[^{}]+\.gerber-macro-region\{fill:var\(--pcb-copper-solid-fill,rgba\(196,118,70,0\.68\)\);stroke:none;\}/
+        /\.pcb-copper--surface \.gerber-region\{fill:var\(--pcb-copper-solid-fill,rgba\(196,118,70,0\.68\)\);stroke:none;\}/
     )
     assert.match(
         markup,
-        /\.pcb-copper--surface \.pcb-copper--mask-covered\.gerber-region,[^{}]+\.gerber-macro-region\{fill:var\(--pcb-mask-covered-fill,var\(--pcb-copper-solid-fill,rgba\(196,118,70,0\.68\)\)\);stroke:none;\}/
+        /\.pcb-copper--surface \.pcb-copper--mask-covered\.gerber-region\{fill:var\(--pcb-mask-covered-fill,var\(--pcb-copper-solid-fill,rgba\(196,118,70,0\.68\)\)\);stroke:none;\}/
     )
 })
 

@@ -28,7 +28,7 @@ test('package exposes gerber parser and renderer entrypoints', async () => {
     assert.equal(pkg.scripts.test, 'node --test')
 })
 
-test('package publishes the 0.4.12 release with its historical notes', async () => {
+test('package publishes the 0.4.13 release with its historical notes', async () => {
     const [
         rawPackage,
         readme,
@@ -46,7 +46,8 @@ test('package publishes the 0.4.12 release with its historical notes', async () 
         v049,
         v0410,
         v0411,
-        v0412
+        v0412,
+        v0413
     ] = await Promise.all([
         readPackageFile('package.json'),
         readPackageFile('README.md'),
@@ -64,11 +65,12 @@ test('package publishes the 0.4.12 release with its historical notes', async () 
         readPackageFile('docs/release-notes-v0.4.9.md'),
         readPackageFile('docs/release-notes-v0.4.10.md'),
         readPackageFile('docs/release-notes-v0.4.11.md'),
-        readPackageFile('docs/release-notes-v0.4.12.md')
+        readPackageFile('docs/release-notes-v0.4.12.md'),
+        readPackageFile('docs/release-notes-v0.4.13.md')
     ])
     const pkg = JSON.parse(rawPackage)
 
-    assert.equal(pkg.version, '0.4.12')
+    assert.equal(pkg.version, '0.4.13')
     assert.equal(pkg.files.includes('docs'), true)
     assert.match(readme, /docs\/release-notes-v0\.2\.0\.md/)
     assert.match(readme, /docs\/release-notes-v0\.3\.0\.md/)
@@ -85,6 +87,7 @@ test('package publishes the 0.4.12 release with its historical notes', async () 
     assert.match(readme, /docs\/release-notes-v0\.4\.10\.md/)
     assert.match(readme, /docs\/release-notes-v0\.4\.11\.md/)
     assert.match(readme, /docs\/release-notes-v0\.4\.12\.md/)
+    assert.match(readme, /docs\/release-notes-v0\.4\.13\.md/)
     assert.match(v020, /^# gerber-toolkit 0\.2\.0/m)
     assert.match(v030, /^# gerber-toolkit 0\.3\.0/m)
     assert.match(v040, /^# gerber-toolkit 0\.4\.0/m)
@@ -100,6 +103,7 @@ test('package publishes the 0.4.12 release with its historical notes', async () 
     assert.match(v0410, /^# gerber-toolkit 0\.4\.10/m)
     assert.match(v0411, /^# gerber-toolkit 0\.4\.11/m)
     assert.match(v0412, /^# gerber-toolkit 0\.4\.12/m)
+    assert.match(v0413, /^# gerber-toolkit 0\.4\.13/m)
 })
 
 test('common entrypoints expose shared APIs and extensions retain native APIs', async () => {

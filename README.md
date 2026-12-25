@@ -97,6 +97,10 @@ format. Clicks leave out what a viewer hides. See the
 Version 0.4.12 tells how far a package is loaded, also while a single large layer is
 read. See the [0.4.12 release notes](docs/release-notes-v0.4.12.md).
 
+Version 0.4.13 draws every part of a macro pad in the color of its pad. Pads with an
+outline are no longer pale on the other side of a board. See the
+[0.4.13 release notes](docs/release-notes-v0.4.13.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -206,6 +210,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.13 release notes](docs/release-notes-v0.4.13.md)
 - [0.4.12 release notes](docs/release-notes-v0.4.12.md)
 - [0.4.11 release notes](docs/release-notes-v0.4.11.md)
 - [0.4.10 release notes](docs/release-notes-v0.4.10.md)

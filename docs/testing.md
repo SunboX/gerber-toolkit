@@ -40,7 +40,10 @@ with fresh and with used lists, settled edges with and without that knowledge,
 and macros and layers together and alone. Each pair has to agree exactly.
 
 The style sheet of a drawing is read: shapes are translucent through their colors,
-no rule sets `opacity`, and the parts of a macro are not translucent twice.
+no rule sets `opacity`, and the parts of a macro are not translucent twice. An
+invented pad with every kind of macro part is drawn on both sides, under solder mask,
+and on the silkscreen. Tests decide between the rules like a browser: each part has to
+look like a pad without a macro, and cleared parts have to be empty.
 
 Arcs are compared with the circles that a file states. The tests follow the drawn
 paths by the rules of the SVG specification, so an arc on the wrong side or one
