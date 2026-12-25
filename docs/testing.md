@@ -58,7 +58,8 @@ in drawings, scenes, and the canonical model.
 
 Drill files in the Excellon and the Gerber format have to give the same holes,
 drawings, scenes, and models. Clicks are tested with hidden layers and kinds of
-objects, beside slanted lines, and inside rings.
+objects, beside slanted lines, and inside rings. Turned and round pads, pads with openings,
+areas, and blocks name points on the shape and points that lie only in its frame.
 
 Progress is tested with an invented package, as files and as an archive, on a clock
 that gives a row for every report. The files come one after the other and then the

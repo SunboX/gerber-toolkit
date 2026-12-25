@@ -111,6 +111,10 @@ without blotches, thermal pads, target marks, and pads with holes. Pads and bloc
 mirrored, turned, and scaled at their place. See the
 [0.4.15 release notes](docs/release-notes-v0.4.15.md).
 
+Version 0.4.16 lets clicks hit pads, holes, and areas only where they are drawn, not in
+the whole rectangle around them. See the
+[0.4.16 release notes](docs/release-notes-v0.4.16.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -222,6 +226,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.16 release notes](docs/release-notes-v0.4.16.md)
 - [0.4.15 release notes](docs/release-notes-v0.4.15.md)
 - [0.4.14 release notes](docs/release-notes-v0.4.14.md)
 - [0.4.13 release notes](docs/release-notes-v0.4.13.md)

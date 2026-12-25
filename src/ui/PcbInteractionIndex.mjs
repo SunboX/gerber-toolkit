@@ -1,11 +1,11 @@
-import { GerberArcSampler } from '../core/gerber/GerberArcSampler.mjs'
 import { GerberBounds } from '../core/gerber/GerberBounds.mjs'
 import { GerberPrimitiveBuilder } from '../core/gerber/GerberPrimitiveBuilder.mjs'
+import { GerberHitShape } from './GerberHitShape.mjs'
 import { GerberPcbLayerViewModel } from './GerberPcbLayerViewModel.mjs'
 
 /**
  * What an item stands for. It is kept beside the items, whose fields are fixed.
- * @type {WeakMap<object, { shape: object, objectKey: string, fileName: string }>}
+ * @type {WeakMap<object, { shape: object, objectKey: string, fileName: string, hitShape?: GerberHitShape }>}
  */
 const ITEM_FACTS = new WeakMap()
 
@@ -61,12 +61,7 @@ export class PcbInteractionIndex {
             return (
                 isShown(item, facts) &&
                 PcbInteractionIndex.#contains(item.bounds, x, y, tolerance) &&
-                PcbInteractionIndex.#touchesStroke(
-                    facts?.shape,
-                    x,
-                    y,
-                    tolerance
-                )
+                PcbInteractionIndex.#touches(facts, x, y, tolerance)
             )
         })
     }
@@ -246,44 +241,16 @@ export class PcbInteractionIndex {
     }
 
     /**
-     * Returns whether a point lies on a line, an arc, or a slot. The bounds of
-     * slanted and round ones hold much empty space.
-     * @param {object | undefined} shape Shape of the item.
+     * Returns whether a point lies on what the drawing shows of an item.
+     * @param {{ shape: object, hitShape?: GerberHitShape } | undefined} facts What the item stands for.
      * @param {number} x Point X.
      * @param {number} y Point Y.
      * @param {number} tolerance Hit tolerance.
-     * @returns {boolean} Always true for other shapes.
+     * @returns {boolean} Always true for copies of items, whose shape is not known.
      */
-    static #touchesStroke(shape, x, y, tolerance) {
-        if (!['line', 'arc', 'slot'].includes(shape?.type)) return true
-
-        const reach = Number(shape.width ?? shape.diameter ?? 0) / 2 + tolerance
-        const points = GerberArcSampler.points(shape)
-        return points
-            .slice(1)
-            .some(
-                (end, index) =>
-                    PcbInteractionIndex.#distance(points[index], end, x, y) <=
-                    reach
-            )
-    }
-
-    /**
-     * Returns the distance of a point from a straight line between two ends.
-     * @param {{ x: number, y: number }} from Start of the line.
-     * @param {{ x: number, y: number }} to End of the line.
-     * @param {number} x Point X.
-     * @param {number} y Point Y.
-     * @returns {number}
-     */
-    static #distance(from, to, x, y) {
-        const dx = to.x - from.x
-        const dy = to.y - from.y
-        const lengthSquared = dx * dx + dy * dy
-        const along = lengthSquared
-            ? ((x - from.x) * dx + (y - from.y) * dy) / lengthSquared
-            : 0
-        const part = Math.min(1, Math.max(0, along))
-        return Math.hypot(x - from.x - part * dx, y - from.y - part * dy)
+    static #touches(facts, x, y, tolerance) {
+        if (!facts) return true
+        facts.hitShape ??= new GerberHitShape(facts.shape)
+        return facts.hitShape.touches(x, y, tolerance)
     }
 }
