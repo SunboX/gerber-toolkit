@@ -95,3 +95,7 @@ budget includes the area computation, which replaces a dependency of 744 kB with
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, development
 plans, designs of single changes, and frozen development baselines remain excluded from
 the tarball.
+
+Scenes only list cutouts near the silkscreen. Points on random lines have to be cut wherever
+a pad or a hole lies below them. The scene document has to make the same scene as the whole
+document, with and without an outline file, and must not change it.

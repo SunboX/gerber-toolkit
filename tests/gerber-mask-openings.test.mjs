@@ -321,6 +321,60 @@ test('Pads of any form are bare where most of them lies in openings', () => {
     assert.ok(seen.true > 100 && seen.false > 100, JSON.stringify(seen))
 })
 
+test('Pads are compared with openings of any form', () => {
+    const pad = (width, height = width) => [
+        `%ADD10R,${width}X${height}*%`,
+        'D10*',
+        'X0Y0D03*'
+    ]
+    const area = (...corners) => [
+        'G36*',
+        `${at(...corners[0])}D02*`,
+        ...[...corners.slice(1), corners[0]].map(([x, y]) => `${at(x, y)}D01*`),
+        'G37*'
+    ]
+    const star = [0, 2, 4, 1, 3].map((index) => {
+        const angle = Math.PI / 2 + (index * 2 * Math.PI) / 5
+        return [2 * Math.cos(angle), 2 * Math.sin(angle)]
+    })
+    // Two legs hold the corners of the pad, and mask lies between them.
+    const legs = [
+        [-1.5, -1.5],
+        [1.5, -1.5],
+        [1.5, 1.5],
+        [0.45, 1.5],
+        [0.45, -1.4],
+        [-0.45, -1.4],
+        [-0.45, 1.5],
+        [-1.5, 1.5]
+    ]
+    const square = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1]
+    ]
+    const ring = ['%AMRING*1,1,3,0,0*1,0,0.9,0,0*%', '%ADD20RING*%']
+
+    for (const [copper, openings, expected] of [
+        [pad(1), area(...square), true],
+        [pad(1), area(...square.toReversed()), true],
+        [pad(1), pad(1), true],
+        [pad(1), pad(0.72), true],
+        [pad(1), pad(0.7), false],
+        [pad(1), area(...legs), false],
+        [pad(0.6), area(...star), true],
+        [pad(1), [...ring, 'D20*', 'X0Y0D03*'], false],
+        [pad(1.4), [...ring, 'D20*', 'X0Y0D03*'], true]
+    ]) {
+        assert.deepEqual(
+            bareCopper(copper, openings),
+            [expected],
+            openings.join(' ')
+        )
+    }
+})
+
 test('Tracks and areas are bare only when openings hold all of them', () => {
     const track = ['%ADD10C,0.500*%', 'D10*', 'X0Y0D02*', 'X6000Y2000D01*']
     const area = [

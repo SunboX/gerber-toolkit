@@ -148,6 +148,13 @@ A clear shape of a file cuts everything that comes before it in its layer:
 Round and oval flashes of the silkscreen are `tracks`, a dot is one without a length. Other
 flashes are `fills`.
 
+The pads and holes in `drillCutouts` are those that the silkscreen of the side comes near.
+All others would cut nothing.
+
+An app that prepares scenes in a worker has to copy the document there. Give the worker
+`PcbScene3dScenePreparator.sceneDocument(native)` instead of the whole native document. It
+makes the same scene, but its layers of inner copper, paste, and drawings have no shapes.
+
 ## Project envelope
 
 `ProjectLoader` returns `ecad-toolkit.project.v1`. Its `documents` contain the

@@ -1,3 +1,5 @@
+import { GerberScene3dSilkscreenReach } from './GerberScene3dSilkscreenReach.mjs'
+
 const PAD_SHAPE_CIRCLE = 1
 const PAD_HOLE_SHAPE_SLOT = 2
 const CIRCLE_SEGMENTS = 24
@@ -28,7 +30,8 @@ export class GerberScene3dSilkscreenCutoutBuilder {
     }
 
     /**
-     * Applies pad, via, and drill cutouts to both silkscreen sides.
+     * Applies pad, via, and drill cutouts to both silkscreen sides. Shapes that
+     * no silkscreen comes near cut nothing and are left out.
      * @param {{ pads?: object[], vias?: object[], silkscreen?: { top?: object, bottom?: object } }} detail Scene detail.
      * @returns {void}
      */
@@ -56,14 +59,91 @@ export class GerberScene3dSilkscreenCutoutBuilder {
      * @returns {{ x: number, y: number }[][]}
      */
     static #buildSideCutouts(detail, side) {
-        return GerberScene3dSilkscreenCutoutBuilder.#dedupeCutouts([
-            ...(detail.pads || []).flatMap((pad) =>
-                GerberScene3dSilkscreenCutoutBuilder.#padCutouts(pad, side)
-            ),
-            ...(detail.vias || []).flatMap((via) =>
-                GerberScene3dSilkscreenCutoutBuilder.#viaCutouts(via)
+        const shapes = [
+            ...(detail.pads || []).map((pad) => ({
+                ...GerberScene3dSilkscreenCutoutBuilder.#padBounds(pad, side),
+                cutouts: () =>
+                    GerberScene3dSilkscreenCutoutBuilder.#padCutouts(pad, side)
+            })),
+            ...(detail.vias || []).map((via) => ({
+                ...GerberScene3dSilkscreenCutoutBuilder.#boundsAround(
+                    via,
+                    GerberScene3dSilkscreenCutoutBuilder.#viaDiameter(via) / 2
+                ),
+                cutouts: () =>
+                    GerberScene3dSilkscreenCutoutBuilder.#viaCutouts(via)
+            }))
+        ]
+        return GerberScene3dSilkscreenCutoutBuilder.#dedupeCutouts(
+            GerberScene3dSilkscreenReach.of(
+                shapes,
+                detail.silkscreen[side]
+            ).flatMap(({ cutouts }) => cutouts())
+        ).map((cutout) => cutout.points)
+    }
+
+    /**
+     * Resolves bounds that hold every cutout of a pad and its hole.
+     * @param {object} pad Scene pad.
+     * @param {'top' | 'bottom'} side Board side.
+     * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
+     */
+    static #padBounds(pad, side) {
+        const length = (value) => Number(value) || 0
+        const [width, height] = ['X', 'Y'].map(
+            (axis) =>
+                length(
+                    GerberScene3dSilkscreenCutoutBuilder.#sideSize(
+                        pad,
+                        side,
+                        axis
+                    )
+                ) +
+                CUTOUT_CLEARANCE_MIL * 2
+        )
+        const hole =
+            Math.max(length(pad?.holeDiameter), length(pad?.holeSlotLength)) +
+            CUTOUT_CLEARANCE_MIL * 2
+        return GerberScene3dSilkscreenCutoutBuilder.#boundsAround(
+            pad,
+            Math.max(
+                Math.hypot(width, height) / 2,
+                Math.hypot(length(pad?.holeOffsetX), length(pad?.holeOffsetY)) +
+                    hole / 2
             )
-        ]).map((cutout) => cutout.points)
+        )
+    }
+
+    /**
+     * Resolves the bounds of a circle.
+     * @param {{ x?: number, y?: number }} middle Middle of the circle.
+     * @param {number} radius Radius.
+     * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
+     */
+    static #boundsAround(middle, radius) {
+        const x = Number(middle?.x)
+        const y = Number(middle?.y)
+        return {
+            minX: x - radius,
+            minY: y - radius,
+            maxX: x + radius,
+            maxY: y + radius
+        }
+    }
+
+    /**
+     * Resolves the diameter of the cutout of a via.
+     * @param {object} via Scene via.
+     * @returns {number}
+     */
+    static #viaDiameter(via) {
+        return (
+            Math.max(
+                Number(via?.diameter || 0),
+                Number(via?.holeDiameter || 0)
+            ) +
+            CUTOUT_CLEARANCE_MIL * 2
+        )
     }
 
     /**
@@ -224,16 +304,10 @@ export class GerberScene3dSilkscreenCutoutBuilder {
      * @returns {object[]}
      */
     static #viaCutouts(via) {
-        const x = Number(via?.x)
-        const y = Number(via?.y)
-        const diameter = Math.max(
-            Number(via?.diameter || 0),
-            Number(via?.holeDiameter || 0)
-        )
         const cutout = GerberScene3dSilkscreenCutoutBuilder.#circleCutout(
-            x,
-            y,
-            diameter + CUTOUT_CLEARANCE_MIL * 2
+            Number(via?.x),
+            Number(via?.y),
+            GerberScene3dSilkscreenCutoutBuilder.#viaDiameter(via)
         )
 
         return cutout ? [cutout] : []

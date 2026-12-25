@@ -652,4 +652,32 @@ export class PcbScene3dScenePreparator {
     static async prepare(documentModel, options = {}) {
         return PcbScene3dBuilder.build(documentModel, options)
     }
+
+    /**
+     * Returns the part of a document that its scene is built from. An app that
+     * prepares scenes in a worker has to copy the document there, and inner
+     * copper and drawings are often the larger part of it. These layers keep
+     * their names, but not their shapes.
+     * @param {object} documentModel Normalized Gerber PCB document.
+     * @returns {object} Document for `prepare`. It shares its data with the original.
+     */
+    static sceneDocument(documentModel) {
+        const layers = documentModel?.pcb?.fabrication?.layers
+        if (!Array.isArray(layers)) return documentModel
+
+        return {
+            ...documentModel,
+            pcb: {
+                ...documentModel.pcb,
+                fabrication: {
+                    ...documentModel.pcb.fabrication,
+                    layers: layers.map((layer) =>
+                        GerberScene3dLayerClassifier.isSceneLayer(layer)
+                            ? layer
+                            : { ...layer, primitives: [] }
+                    )
+                }
+            }
+        }
+    }
 }

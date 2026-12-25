@@ -9,6 +9,8 @@ import { GerberBoundsIndex } from './GerberBoundsIndex.mjs'
  * mask. Files round their numbers, and round shapes have straight sides.
  */
 const TOLERANCE = 0.0127
+/** Distance in millimeters that rounded numbers may differ by. */
+const NOISE = 1e-6
 
 const SIDES = { top: ['top'], bottom: ['bottom'], both: ['top', 'bottom'] }
 
@@ -137,10 +139,16 @@ export class GerberMaskOpeningClassifier {
      */
     #leavesBare(shape, image, side) {
         if (!image.length) return false
-        const near = this.#openings
-            .get(side)
-            .near(GerberMaskOpeningClassifier.#bounds(image))
+        const bounds = GerberMaskOpeningClassifier.#bounds(image)
+        const near = this.#openings.get(side).near(bounds)
         if (!near.length) return false
+        if (
+            near.some((opening) =>
+                GerberMaskOpeningClassifier.#encloses(opening, image, bounds)
+            )
+        ) {
+            return true
+        }
 
         const isPad = shape.type === 'flash'
         if (!isPad && GerberMaskOpeningClassifier.#leaves(image, near)) {
@@ -162,6 +170,49 @@ export class GerberMaskOpeningClassifier {
         } catch {
             return false
         }
+    }
+
+    /**
+     * Checks whether an image lies in one opening for sure. Most pads do, so
+     * this saves the exact comparison. A corner on the inner side of all edges
+     * is inside of a ring of any form, and so is everything between such
+     * corners.
+     * @param {{ polygon: number[][][], minX: number, minY: number, maxX: number, maxY: number }} opening Opening with its bounds.
+     * @param {number[][][][]} image Image.
+     * @param {{ minX: number, minY: number, maxX: number, maxY: number }} bounds Bounds of the image.
+     * @returns {boolean} False also where only the exact comparison can tell.
+     */
+    static #encloses(opening, image, bounds) {
+        const [ring, ...holes] = opening.polygon
+        const way = Math.sign(GerberMaskOpeningClassifier.#doubledArea(ring))
+        if (
+            holes.length ||
+            !way ||
+            bounds.minX < opening.minX - NOISE ||
+            bounds.minY < opening.minY - NOISE ||
+            bounds.maxX > opening.maxX + NOISE ||
+            bounds.maxY > opening.maxY + NOISE
+        ) {
+            return false
+        }
+
+        for (let index = 1; index < ring.length; index += 1) {
+            const [x, y] = ring[index - 1]
+            const width = way * (ring[index][0] - x)
+            const height = way * (ring[index][1] - y)
+            const least = -NOISE * (Math.abs(width) + Math.abs(height))
+            for (const [outline] of image) {
+                for (const corner of outline) {
+                    if (
+                        width * (corner[1] - y) - height * (corner[0] - x) <
+                        least
+                    ) {
+                        return false
+                    }
+                }
+            }
+        }
+        return true
     }
 
     /**
@@ -273,18 +324,32 @@ export class GerberMaskOpeningClassifier {
         let length = 0
         for (const polygon of image) {
             polygon.forEach((ring, index) => {
-                let doubled = 0
                 for (let corner = 1; corner < ring.length; corner += 1) {
                     const [x1, y1] = ring[corner - 1]
                     const [x2, y2] = ring[corner]
-                    doubled += x1 * y2 - x2 * y1
                     length += Math.hypot(x2 - x1, y2 - y1)
                 }
                 // The first ring is the outline, the others are holes.
+                const doubled = GerberMaskOpeningClassifier.#doubledArea(ring)
                 area += ((index ? -1 : 1) * Math.abs(doubled)) / 2
             })
         }
         return { area, length }
+    }
+
+    /**
+     * Returns twice the area of a ring, negative for a clockwise one.
+     * @param {number[][]} ring Closed ring.
+     * @returns {number}
+     */
+    static #doubledArea(ring) {
+        let doubled = 0
+        for (let corner = 1; corner < ring.length; corner += 1) {
+            const [x1, y1] = ring[corner - 1]
+            const [x2, y2] = ring[corner]
+            doubled += x1 * y2 - x2 * y1
+        }
+        return doubled
     }
 
     /**

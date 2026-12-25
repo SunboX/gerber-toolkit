@@ -74,6 +74,30 @@ export class GerberScene3dLayerClassifier {
     }
 
     /**
+     * Returns true when a layer contains openings of the solder mask.
+     * @param {object} layer Source layer.
+     * @returns {boolean}
+     */
+    static isSolderMaskLayer(layer) {
+        return String(layer?.role || '').includes('soldermask')
+    }
+
+    /**
+     * Returns true when a scene is built from the shapes or holes of a layer.
+     * @param {object} layer Source layer.
+     * @returns {boolean}
+     */
+    static isSceneLayer(layer) {
+        return (
+            GerberScene3dLayerClassifier.isBoardOutline(layer) ||
+            GerberScene3dLayerClassifier.isCopperLayer(layer) ||
+            GerberScene3dLayerClassifier.isDrillLayer(layer) ||
+            GerberScene3dLayerClassifier.isSilkscreenLayer(layer) ||
+            GerberScene3dLayerClassifier.isSolderMaskLayer(layer)
+        )
+    }
+
+    /**
      * Returns true when a layer contains silkscreen artwork.
      * @param {object} layer Source layer.
      * @returns {boolean}

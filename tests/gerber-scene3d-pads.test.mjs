@@ -445,12 +445,24 @@ test('Without mask files all copper is bare', () => {
 })
 
 test('Silkscreen keeps away from the outline of pads on its own side', () => {
-    const scene = sceneOfTop([
-        roundRectMacro,
-        roundRect(10, { width: 4, height: 0.8, radius: 0.2, angle: 45 }),
+    const line = [
+        '%ADD10C,0.150*%',
         'D10*',
-        `${at(5, 5)}D03*`
-    ])
+        `${at(5, 5)}D02*`,
+        `${at(9, 5)}D01*`
+    ]
+    const scene = sceneOfTop(
+        [
+            roundRectMacro,
+            roundRect(10, { width: 4, height: 0.8, radius: 0.2, angle: 45 }),
+            'D10*',
+            `${at(5, 5)}D03*`
+        ],
+        {
+            'sample-F_Silkscreen.gbr': gerber('Legend,Top', line),
+            'sample-B_Silkscreen.gbr': gerber('Legend,Bot', line)
+        }
+    )
     const { top, bottom } = scene.detail.silkscreen
     const isCut = (x, y) =>
         top.drillCutouts.some((points) => {
@@ -463,6 +475,76 @@ test('Silkscreen keeps away from the outline of pads on its own side', () => {
     // The box around the turned pad is much larger than the pad.
     assert.equal(isCut(4, 6), false)
     assert.equal(isCut(6, 4), false)
+    assert.equal(bottom.drillCutouts.length, 0)
+})
+
+test('Only pads and holes near the silkscreen are cut out of it', () => {
+    const random = AreaSamples.random(11)
+    const place = () => [random(100, 19900) / 1000, random(100, 9900) / 1000]
+    const width = 0.15
+    const lines = Array.from({ length: 12 }, () => {
+        const [x, y] = place()
+        const [toX, toY] = [random(-1500, 1500), random(-1500, 1500)]
+        return [x, y, x + toX / 1000, y + toY / 1000]
+    })
+    const [pads, vias] = [300, 200].map((length) =>
+        Array.from({ length }, place)
+    )
+    const scene = sceneOfTop(
+        [
+            '%ADD10R,0.600X0.300*%',
+            'D10*',
+            ...pads.map(([x, y]) => `${at(x, y)}D03*`)
+        ],
+        {
+            'sample-F_Silkscreen.gbr': gerber('Legend,Top', [
+                `%ADD10C,${width}*%`,
+                'D10*',
+                ...lines.flatMap(([x1, y1, x2, y2]) => [
+                    `${at(x1, y1)}D02*`,
+                    `${at(x2, y2)}D01*`
+                ])
+            ]),
+            'sample-PTH.drl': excellon(
+                PLATED,
+                ['T1C0.300'],
+                ['T1', ...vias.map(([x, y]) => `X${x}Y${y}`)]
+            )
+        }
+    )
+    const { top, bottom } = scene.detail.silkscreen
+    const loops = top.drillCutouts.map((points) =>
+        points.map((point) => placeOf(scene, point.x, point.y))
+    )
+    const isCut = (x, y) =>
+        loops.some((loop) => AreaSamples.covers([[[...loop, loop[0]]]], x, y))
+
+    let cut = 0
+    for (const [x1, y1, x2, y2] of lines) {
+        const length = Math.hypot(x2 - x1, y2 - y1)
+        const beside = [(y1 - y2) / length, (x2 - x1) / length]
+        for (let part = 0; part <= 1; part += 0.02) {
+            for (const side of [-0.49, 0, 0.49]) {
+                const x = x1 + part * (x2 - x1) + side * width * beside[0]
+                const y = y1 + part * (y2 - y1) + side * width * beside[1]
+                const isBare =
+                    pads.some(
+                        ([padX, padY]) =>
+                            Math.abs(x - padX) < 0.3 &&
+                            Math.abs(y - padY) < 0.15
+                    ) ||
+                    vias.some(
+                        ([viaX, viaY]) => Math.hypot(x - viaX, y - viaY) < 0.14
+                    )
+                if (!isBare) continue
+                assert.ok(isCut(x, y), `silkscreen on copper at ${x} ${y}`)
+                cut += 1
+            }
+        }
+    }
+    assert.ok(cut > 50, `${cut} places`)
+    // Most of them lie elsewhere, and the other side has no silkscreen.
+    assert.ok(loops.length < 150, `${loops.length} cutouts`)
     assert.equal(bottom.drillCutouts.length, 0)
 })
 
