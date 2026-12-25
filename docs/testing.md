@@ -40,10 +40,16 @@ with fresh and with used lists, settled edges with and without that knowledge,
 and macros and layers together and alone. Each pair has to agree exactly.
 
 The style sheet of a drawing is read: shapes are translucent through their colors,
-no rule sets `opacity`, and the parts of a macro are not translucent twice. An
-invented pad with every kind of macro part is drawn on both sides, under solder mask,
-and on the silkscreen. Tests decide between the rules like a browser: each part has to
-look like a pad without a macro, and cleared parts have to be empty.
+and no rule sets `opacity`. An invented pad with every kind of macro part is drawn on
+both sides, under solder mask, and on the silkscreen. Tests decide between the rules like
+a browser: a pad made of a macro has to look like one without, and everything that clears
+copper has to be black in its mask.
+
+The shapes of pads are compared with the rules of the Gerber format. For every macro part,
+aperture, hole, block, and transform, tests name points that have to be covered and points
+beside the pad. The drawing, the export, and the frame of the pad have to agree with them.
+Blocks hold every kind of shape and other blocks. Their shapes, one by one, have to make the
+image of the block, and scenes have to show them where the block puts them.
 
 Arcs are compared with the circles that a file states. The tests follow the drawn
 paths by the rules of the SVG specification, so an arc on the wrong side or one

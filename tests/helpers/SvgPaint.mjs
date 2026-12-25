@@ -1,3 +1,6 @@
+// An important rule wins over every other one.
+const IMPORTANT = 1000000
+
 /**
  * Tells how the shapes of a drawing look. It decides between the rules inside
  * of the drawing like a browser.
@@ -38,10 +41,12 @@ export class SvgPaint {
         let value = shape.attributes.get(property)
         let heaviest = 0
         for (const { steps, weight, values } of this.#rules) {
-            if (weight < heaviest || !values.has(property)) continue
+            const [found, isImportant] = values.get(property)?.split('!') || []
+            const ownWeight = weight + (isImportant ? IMPORTANT : 0)
+            if (found === undefined || ownWeight < heaviest) continue
             if (!SvgPaint.#matches(shape, steps)) continue
-            heaviest = weight
-            value = values.get(property)
+            heaviest = ownWeight
+            value = found
         }
         if (value !== undefined && value !== 'inherit') return value
         return shape.parent && this.value(shape.parent, property)

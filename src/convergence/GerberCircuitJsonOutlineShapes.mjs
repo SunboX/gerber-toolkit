@@ -2,12 +2,9 @@ import { GerberCircuitJsonRoundStroke } from './GerberCircuitJsonRoundStroke.mjs
 
 const CURVE_SEGMENTS = 32
 
-/** Writes the outlines of aperture shapes and macro parts. */
+/** Writes the outlines of apertures and of the shapes they consist of. */
 export class GerberCircuitJsonOutlineShapes {
-    static #circle = GerberCircuitJsonOutlineShapes.#directions(
-        CURVE_SEGMENTS,
-        0
-    )
+    static #circle = GerberCircuitJsonOutlineShapes.#directions(CURVE_SEGMENTS)
 
     /**
      * Writes a list of points.
@@ -72,33 +69,14 @@ export class GerberCircuitJsonOutlineShapes {
     }
 
     /**
-     * Writes a regular polygon.
-     * @param {import('../core/area/GerberAreaCorners.mjs').GerberAreaCorners} corners Receives the outline.
-     * @param {number} x Center X.
-     * @param {number} y Center Y.
-     * @param {number} radius Radius.
-     * @param {unknown} count Vertex count.
-     * @param {number} rotation Rotation in degrees.
-     * @returns {void}
-     */
-    static regularPolygon(corners, x, y, radius, count, rotation) {
-        const directions = GerberCircuitJsonOutlineShapes.#directions(
-            Math.max(3, Math.trunc(Number(count) || 3)),
-            (rotation * Math.PI) / 180
-        )
-        corners.addAround(x, y, radius, directions)
-    }
-
-    /**
      * Returns the directions to evenly spaced points on a circle.
      * @param {number} count Number of points.
-     * @param {number} offset Angle of the first point in radians.
      * @returns {Float64Array} Cosine and sine of every angle.
      */
-    static #directions(count, offset) {
+    static #directions(count) {
         const directions = new Float64Array(count * 2)
         for (let index = 0; index < count; index += 1) {
-            const angle = (index / count) * Math.PI * 2 + offset
+            const angle = (index / count) * Math.PI * 2
             directions[index * 2] = Math.cos(angle)
             directions[index * 2 + 1] = Math.sin(angle)
         }

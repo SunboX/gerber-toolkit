@@ -75,12 +75,13 @@ export class GerberApertureMacro {
             return GerberApertureMacro.#circle(values)
         }
 
-        if (code === 20) {
+        // Old files also have the codes 2 and 22.
+        if (code === 20 || code === 2) {
             return GerberApertureMacro.#vectorLine(values)
         }
 
-        if (code === 21) {
-            return GerberApertureMacro.#centerLine(values)
+        if (code === 21 || code === 22) {
+            return GerberApertureMacro.#rectangle(values, code === 22)
         }
 
         if (code === 4) {
@@ -137,19 +138,22 @@ export class GerberApertureMacro {
     }
 
     /**
-     * Builds a center-line macro primitive.
+     * Builds a rectangular macro primitive.
      * @param {number[]} values Primitive values.
+     * @param {boolean} isCorner Whether they state the lower left corner instead of the center.
      * @returns {object}
      */
-    static #centerLine(values) {
+    static #rectangle(values, isCorner) {
+        const [, exposure, width, height, x, y, rotation] = values
+        const toCenter = isCorner ? 0.5 : 0
         return {
             type: 'rect',
-            exposure: GerberApertureMacro.#exposure(values[1]),
-            width: GerberApertureMacro.#round(values[2]),
-            height: GerberApertureMacro.#round(values[3]),
-            x: GerberApertureMacro.#round(values[4]),
-            y: GerberApertureMacro.#round(values[5]),
-            rotation: GerberApertureMacro.#round(values[6])
+            exposure: GerberApertureMacro.#exposure(exposure),
+            width: GerberApertureMacro.#round(width),
+            height: GerberApertureMacro.#round(height),
+            x: GerberApertureMacro.#round(x + width * toCenter),
+            y: GerberApertureMacro.#round(y + height * toCenter),
+            rotation: GerberApertureMacro.#round(rotation)
         }
     }
 

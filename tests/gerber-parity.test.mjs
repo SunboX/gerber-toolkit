@@ -616,11 +616,12 @@ test('GerberParser composes macro-child rotation and nested block placement in b
         GerberParser.parseArrayBuffer(name, bytes(source)).pcb.fabrication
             .layers[0].bounds
 
+    // The line ends straight at its two points.
     assert.deepEqual(parseBounds('rotated-macro.gtl', rotated), {
         minX: -0.5,
-        minY: 1.5,
+        minY: 2,
         maxX: 0.5,
-        maxY: 4.5
+        maxY: 4
     })
     assert.deepEqual(parseBounds('nested-macro.gtl', nested), {
         minX: 14.5,
@@ -702,7 +703,7 @@ test('GerberPcbSvgRenderer renders macro groups, transformed flashes, clear prim
         markup,
         /transform="translate\(2 3\) rotate\(90\) scale\(-2 2\)"/
     )
-    assert.match(markup, /gerber-macro-circle/)
+    assert.match(markup, /<path [^>]*data-macro-name="PLUS"[^>]* d="M[^"]+Z"/)
     assert.match(markup, /gerber-slot/)
 })
 
@@ -749,7 +750,8 @@ test('GerberPcbSvgRenderer applies macro primitive rotations', () => {
 
     const markup = GerberPcbSvgRenderer.render(document)
 
-    assert.match(markup, /<rect[^>]+transform="rotate\(45 0 0\)"/)
+    // The upper right corner of the rectangle, turned around the origin.
+    assert.match(markup, /<path[^>]+ d="[^"]*0\.212132 0\.636396[^"]*"/)
 })
 
 test('PcbInteractionIndex builds bounds for Excellon slot routes', () => {

@@ -1,3 +1,4 @@
+import { GerberBlockShapes } from './core/gerber/GerberBlockShapes.mjs'
 import { GerberMaskOpeningClassifier } from './core/gerber/GerberMaskOpeningClassifier.mjs'
 import { GerberScene3dLayerClassifier } from './scene3d/GerberScene3dLayerClassifier.mjs'
 import { GerberScene3dCoordinateMapper } from './scene3d/GerberScene3dCoordinateMapper.mjs'
@@ -333,6 +334,7 @@ export class PcbScene3dBuilder {
      * @param {object} layer Source layer.
      * @param {{ side: 'top' | 'bottom' | 'both', holes: GerberScene3dHoles, outlines: GerberScene3dPadOutlines, mask: GerberMaskOpeningClassifier, board: object }} context Data that all shapes of the layer share.
      * @param {object | null} [regionArtwork] Region accumulator.
+     * @param {object} [source] Shape that the mask was compared with. A block holds its shapes before it turns them.
      * @returns {void}
      */
     static #appendCopperPrimitive(
@@ -340,24 +342,26 @@ export class PcbScene3dBuilder {
         primitive,
         layer,
         context,
-        regionArtwork = null
+        regionArtwork = null,
+        source = primitive
     ) {
         const { side, mask, board } = context
         if (primitive?.shape === 'block') {
-            for (const child of primitive.primitives || []) {
+            for (const { shape, placed } of GerberBlockShapes.of(primitive)) {
                 PcbScene3dBuilder.#appendCopperPrimitive(
                     detail,
-                    child,
+                    placed,
                     layer,
                     context,
-                    regionArtwork
+                    regionArtwork,
+                    shape
                 )
             }
             return
         }
 
         const isClear = PcbScene3dBuilder.#isClearPrimitive(primitive)
-        const opening = mask.isBare(primitive, side)
+        const opening = mask.isBare(source, side)
             ? { solderMaskOpening: true }
             : {}
         if (primitive?.type === 'line') {
@@ -403,7 +407,7 @@ export class PcbScene3dBuilder {
         if (pad) {
             detail.pads.push({
                 ...pad,
-                ...PcbScene3dBuilder.#maskFields(primitive, side, mask)
+                ...PcbScene3dBuilder.#maskFields(source, side, mask)
             })
         }
     }
@@ -462,10 +466,10 @@ export class PcbScene3dBuilder {
      */
     static #appendSilkscreenPrimitive(sideDetail, primitive, board) {
         if (primitive?.shape === 'block') {
-            for (const child of primitive.primitives || []) {
+            for (const { placed } of GerberBlockShapes.of(primitive)) {
                 PcbScene3dBuilder.#appendSilkscreenPrimitive(
                     sideDetail,
-                    child,
+                    placed,
                     board
                 )
             }

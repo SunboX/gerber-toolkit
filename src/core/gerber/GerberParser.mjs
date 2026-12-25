@@ -718,7 +718,38 @@ export class GerberParser {
             x,
             y
         }
-        GerberPrimitiveBuilder.append(state, primitive)
+        for (const flash of GerberParser.#ownFlashes(primitive, state)) {
+            GerberPrimitiveBuilder.append(state, flash)
+        }
+    }
+
+    /**
+     * Returns the flashes that a flash stands for. The shapes of a block join
+     * those of the layer, so one that clears also erases what lies below the
+     * block. Such a block becomes dark and clear flashes in turn.
+     * @param {object} flash Flash.
+     * @param {object} state Parser state.
+     * @returns {object[]}
+     */
+    static #ownFlashes(flash, state) {
+        const { shape, primitives } = flash
+        if (
+            shape !== 'block' ||
+            !primitives.some(({ polarity }) => polarity === 'clear')
+        ) {
+            return [flash]
+        }
+        const flashes = []
+        for (const child of primitives) {
+            // A block that is flashed clear exchanges what clears.
+            const polarity =
+                child.polarity === state.polarity ? 'dark' : 'clear'
+            if (flashes.at(-1)?.polarity !== polarity) {
+                flashes.push({ ...flash, polarity, primitives: [] })
+            }
+            flashes.at(-1).primitives.push({ ...child, polarity: 'dark' })
+        }
+        return flashes
     }
 
     /**
@@ -815,24 +846,15 @@ export class GerberParser {
         const scale = state.apertureTransform.scale
         const transform = GerberPrimitiveBuilder.transformSnapshot(state)
         if (aperture.shape === 'macro') {
-            return {
-                shape: 'macro',
-                name: aperture.name,
-                primitives: aperture.primitives.map((primitive) =>
-                    GerberPrimitiveBuilder.clone(primitive)
-                ),
-                transform
-            }
+            // All flashes of a macro share its parts, since boards have many.
+            const { shape, name, primitives } = aperture
+            return { shape, name, primitives, transform }
         }
 
         if (aperture.shape === 'block') {
-            return {
-                shape: 'block',
-                primitives: aperture.primitives.map((primitive) =>
-                    GerberPrimitiveBuilder.clone(primitive)
-                ),
-                transform
-            }
+            // The shapes are copied when they move to the place of the flash.
+            const { shape, primitives } = aperture
+            return { shape, primitives, transform }
         }
 
         if (aperture.shape === 'rect' || aperture.shape === 'obround') {

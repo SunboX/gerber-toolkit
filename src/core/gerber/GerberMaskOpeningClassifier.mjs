@@ -1,6 +1,7 @@
 import { GerberCircuitJsonCopperImageProjector } from '../../convergence/GerberCircuitJsonCopperImageProjector.mjs'
 import { GerberCircuitJsonMacroImages } from '../../convergence/GerberCircuitJsonMacroImages.mjs'
 import { GerberAreaOperation } from '../area/GerberAreaOperation.mjs'
+import { GerberBlockShapes } from './GerberBlockShapes.mjs'
 import { GerberBoundsIndex } from './GerberBoundsIndex.mjs'
 
 /**
@@ -201,19 +202,12 @@ export class GerberMaskOpeningClassifier {
      * Lists the shapes of a layer. The parts of a block are shapes of their own
      * and lie where their block puts them.
      * @param {object[] | undefined} primitives Source primitives.
-     * @param {(primitive: object) => object} [place] Puts a part into its block.
      * @returns {Iterable<{ shape: object, placed: object }>}
      */
-    static *#shapes(primitives, place = (primitive) => primitive) {
+    static *#shapes(primitives) {
         for (const shape of primitives || []) {
-            if (shape?.shape === 'block') {
-                yield* GerberMaskOpeningClassifier.#shapes(
-                    shape.primitives,
-                    (part) => place({ ...shape, primitives: [part] })
-                )
-            } else if (shape) {
-                yield { shape, placed: place(shape) }
-            }
+            if (shape?.shape === 'block') yield* GerberBlockShapes.of(shape)
+            else if (shape) yield { shape, placed: shape }
         }
     }
 

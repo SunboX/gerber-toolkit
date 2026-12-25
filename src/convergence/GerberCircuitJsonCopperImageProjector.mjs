@@ -1,11 +1,9 @@
 import { GerberAreaCanvas } from '../core/area/GerberAreaCanvas.mjs'
 import { GerberAreaCorners } from '../core/area/GerberAreaCorners.mjs'
-import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
-import { GerberCircuitJsonApertureHoleProjector } from './GerberCircuitJsonApertureHoleProjector.mjs'
+import { GerberFlashParts } from '../core/gerber/GerberFlashParts.mjs'
 import { GerberCircuitJsonMacroImages } from './GerberCircuitJsonMacroImages.mjs'
 import { GerberCircuitJsonOutlineShapes } from './GerberCircuitJsonOutlineShapes.mjs'
 import { GerberCircuitJsonRoundStroke } from './GerberCircuitJsonRoundStroke.mjs'
-import { GerberCircuitJsonSquareStroke } from './GerberCircuitJsonSquareStroke.mjs'
 
 /** Composites ordered Gerber copper artwork into canonical BREP geometry. */
 export class GerberCircuitJsonCopperImageProjector {
@@ -32,6 +30,22 @@ export class GerberCircuitJsonCopperImageProjector {
      */
     static primitiveGeometry(primitive) {
         return GerberCircuitJsonCopperImageProjector.#geometry(primitive)
+    }
+
+    /**
+     * Returns the image of a macro or of an aperture with a hole before its
+     * flash is mirrored, turned, scaled, and moved to its place.
+     * @param {Record<string, any>} flash Native flash.
+     * @returns {number[][][][]} MultiPolygon geometry. It must not be changed.
+     */
+    static flashImage(flash) {
+        return GerberCircuitJsonMacroImages.get(
+            GerberFlashParts.of(flash),
+            (parts) =>
+                GerberCircuitJsonCopperImageProjector.#shapesImage(
+                    GerberFlashParts.shapes(parts)
+                )
+        )
     }
 
     /**
@@ -225,14 +239,10 @@ export class GerberCircuitJsonCopperImageProjector {
                 positive(primitive.height)
             )
         } else if (shape === 'polygon') {
-            GerberCircuitJsonOutlineShapes.regularPolygon(
-                corners,
-                x,
-                y,
-                positive(primitive.diameter) / 2,
-                primitive.vertices,
-                number(primitive.rotation ?? transform?.rotation)
+            const [{ points }] = GerberFlashParts.shapes(
+                GerberFlashParts.of(primitive)
             )
+            for (const point of points) corners.add(x + point.x, y + point.y)
         }
         // The native parser has scaled the dimensions of a standard aperture.
         const mirror = String(transform?.mirror || 'none')
@@ -251,395 +261,92 @@ export class GerberCircuitJsonCopperImageProjector {
      * @returns {number[][][][]} Flash geometry.
      */
     static #flash(primitive) {
-        if (primitive.shape === 'macro') {
-            return GerberCircuitJsonCopperImageProjector.#transform(
-                GerberCircuitJsonMacroImages.get(
-                    primitive.primitives || [],
-                    GerberCircuitJsonCopperImageProjector.#macro
-                ),
-                primitive.transform,
-                primitive.x,
-                primitive.y
-            )
-        }
+        const { x, y } = primitive
         if (primitive.shape === 'block') {
-            return GerberCircuitJsonCopperImageProjector.#transformAround(
+            // The shapes of a flashed block have been moved to its place.
+            return GerberCircuitJsonCopperImageProjector.#transform(
                 GerberCircuitJsonCopperImageProjector.#compose(
                     primitive.primitives || []
                 ),
                 primitive.transform,
-                primitive.x,
-                primitive.y
+                x,
+                y,
+                x,
+                y
             )
         }
-        return GerberCircuitJsonApertureHoleProjector.subtract(
-            GerberCircuitJsonCopperImageProjector.#outline((corners) =>
-                GerberCircuitJsonCopperImageProjector.#traceAperture(
-                    primitive,
-                    corners
-                )
-            ),
-            primitive
+        return GerberCircuitJsonCopperImageProjector.#transform(
+            GerberCircuitJsonCopperImageProjector.flashImage(primitive),
+            GerberFlashParts.transform(primitive),
+            x,
+            y
         )
     }
 
     /**
-     * Returns the image of one outline.
-     * @param {(corners: GerberAreaCorners) => void} write Writes the outline.
-     * @returns {number[][][][]} MultiPolygon.
+     * Composites the shapes of a flash around its origin.
+     * @param {import('../core/gerber/GerberFlashParts.mjs').FlashShape[]} shapes Shapes in the order of their exposure.
+     * @returns {number[][][][]} Local geometry.
      */
-    static #outline(write) {
-        const corners = GerberCircuitJsonCopperImageProjector.#corners.clear()
-        write(corners)
-        return corners.image()
-    }
-
-    /**
-     * Composites aperture-macro child exposures in local coordinates.
-     * @param {Record<string, any>[]} primitives Macro children.
-     * @returns {number[][][][]} Local macro geometry.
-     */
-    static #macro(primitives) {
+    static #shapesImage(shapes) {
         const canvas = new GerberAreaCanvas()
-        for (const primitive of primitives) {
-            canvas.expose(
-                GerberCircuitJsonCopperImageProjector.#macroGeometry(primitive),
-                primitive.exposure === 'clear'
-            )
+        for (const { isClear, x, y, radius, points, shapes: inner } of shapes) {
+            if (inner) {
+                canvas.expose(
+                    GerberCircuitJsonCopperImageProjector.#shapesImage(inner),
+                    isClear
+                )
+                continue
+            }
+            const corners =
+                GerberCircuitJsonCopperImageProjector.#corners.clear()
+            if (points) GerberCircuitJsonOutlineShapes.points(corners, points)
+            else GerberCircuitJsonOutlineShapes.circle(corners, x, y, radius)
+            canvas.exposeOutline(corners, isClear)
         }
         return canvas.image()
     }
 
     /**
-     * Converts one macro child primitive.
-     * @param {Record<string, any>} primitive Macro child.
-     * @returns {number[][][][]} Local geometry.
-     */
-    static #macroGeometry(primitive) {
-        const outline = GerberCircuitJsonCopperImageProjector.#outline
-        const number = GerberCircuitJsonCopperImageProjector.#number
-        const positive = GerberCircuitJsonCopperImageProjector.#positive
-        const x = number(primitive.x)
-        const y = number(primitive.y)
-        const rotation = number(primitive.rotation)
-        if (primitive.type === 'circle') {
-            return outline((corners) =>
-                GerberCircuitJsonOutlineShapes.circle(
-                    corners,
-                    x,
-                    y,
-                    positive(primitive.diameter) / 2
-                )
-            )
-        }
-        if (primitive.type === 'line') {
-            return outline((corners) => {
-                GerberCircuitJsonOutlineShapes.points(
-                    corners,
-                    GerberCircuitJsonSquareStroke.points(
-                        [
-                            { x: primitive.x1, y: primitive.y1 },
-                            { x: primitive.x2, y: primitive.y2 }
-                        ],
-                        positive(primitive.width)
-                    )
-                )
-                if (rotation) corners.transform(0, 0, 1, 1, rotation)
-            })
-        }
-        if (primitive.type === 'rect') {
-            return outline((corners) => {
-                GerberCircuitJsonOutlineShapes.rectangle(
-                    corners,
-                    x,
-                    y,
-                    positive(primitive.width),
-                    positive(primitive.height)
-                )
-                if (rotation) corners.transform(x, y, 1, 1, rotation)
-            })
-        }
-        if (primitive.type === 'region') {
-            return outline((corners) => {
-                GerberCircuitJsonOutlineShapes.points(corners, primitive.points)
-                if (rotation) corners.transform(0, 0, 1, 1, rotation)
-            })
-        }
-        if (primitive.type === 'polygon') {
-            return outline((corners) =>
-                GerberCircuitJsonOutlineShapes.regularPolygon(
-                    corners,
-                    x,
-                    y,
-                    positive(primitive.diameter) / 2,
-                    primitive.vertices,
-                    rotation
-                )
-            )
-        }
-        if (primitive.type === 'moire') {
-            return GerberCircuitJsonCopperImageProjector.#moire(primitive)
-        }
-        if (primitive.type === 'thermal') {
-            return GerberCircuitJsonCopperImageProjector.#thermal(primitive)
-        }
-        return []
-    }
-
-    /**
-     * Builds approximate standard moire rings plus crosshairs.
-     * @param {Record<string, any>} primitive Macro moire.
-     * @returns {number[][][][]} Moire geometry.
-     */
-    static #moire(primitive) {
-        const x = GerberCircuitJsonCopperImageProjector.#number(primitive.x)
-        const y = GerberCircuitJsonCopperImageProjector.#number(primitive.y)
-        const thickness = GerberCircuitJsonCopperImageProjector.#positive(
-            primitive.ringThickness
-        )
-        const gap = Math.max(
-            0,
-            GerberCircuitJsonCopperImageProjector.#number(primitive.ringGap)
-        )
-        const count = Math.max(0, Math.trunc(Number(primitive.ringCount) || 0))
-        const parts = []
-        let diameter = GerberCircuitJsonCopperImageProjector.#positive(
-            primitive.outerDiameter
-        )
-        for (let index = 0; index < count && diameter > 0; index += 1) {
-            const outer = GerberCircuitJsonCopperImageProjector.#outline(
-                (corners) =>
-                    GerberCircuitJsonOutlineShapes.circle(
-                        corners,
-                        x,
-                        y,
-                        diameter / 2
-                    )
-            )
-            const innerDiameter = Math.max(0, diameter - thickness * 2)
-            const ring = innerDiameter
-                ? GerberAreaOperation.difference(
-                      outer,
-                      GerberCircuitJsonCopperImageProjector.#outline(
-                          (corners) =>
-                              GerberCircuitJsonOutlineShapes.circle(
-                                  corners,
-                                  x,
-                                  y,
-                                  innerDiameter / 2
-                              )
-                      )
-                  )
-                : outer
-            parts.push(ring)
-            diameter -= (thickness + gap) * 2
-        }
-        const crossLength = GerberCircuitJsonCopperImageProjector.#positive(
-            primitive.crosshairLength
-        )
-        const crossWidth = GerberCircuitJsonCopperImageProjector.#positive(
-            primitive.crosshairThickness
-        )
-        parts.push(
-            GerberCircuitJsonCopperImageProjector.#outline((corners) =>
-                GerberCircuitJsonOutlineShapes.rectangle(
-                    corners,
-                    x,
-                    y,
-                    crossLength,
-                    crossWidth
-                )
-            ),
-            GerberCircuitJsonCopperImageProjector.#outline((corners) =>
-                GerberCircuitJsonOutlineShapes.rectangle(
-                    corners,
-                    x,
-                    y,
-                    crossWidth,
-                    crossLength
-                )
-            )
-        )
-        return GerberCircuitJsonCopperImageProjector.#rotate(
-            GerberAreaOperation.union(parts),
-            primitive.rotation,
-            0,
-            0
-        )
-    }
-
-    /**
-     * Builds a thermal annulus with two orthogonal clearance bars.
-     * @param {Record<string, any>} primitive Macro thermal.
-     * @returns {number[][][][]} Thermal geometry.
-     */
-    static #thermal(primitive) {
-        const x = GerberCircuitJsonCopperImageProjector.#number(primitive.x)
-        const y = GerberCircuitJsonCopperImageProjector.#number(primitive.y)
-        const outerDiameter = GerberCircuitJsonCopperImageProjector.#positive(
-            primitive.outerDiameter
-        )
-        const innerDiameter = Math.max(
-            0,
-            GerberCircuitJsonCopperImageProjector.#number(
-                primitive.innerDiameter
-            )
-        )
-        const outer = GerberCircuitJsonCopperImageProjector.#outline(
-            (corners) =>
-                GerberCircuitJsonOutlineShapes.circle(
-                    corners,
-                    x,
-                    y,
-                    outerDiameter / 2
-                )
-        )
-        const ring = innerDiameter
-            ? GerberAreaOperation.difference(
-                  outer,
-                  GerberCircuitJsonCopperImageProjector.#outline((corners) =>
-                      GerberCircuitJsonOutlineShapes.circle(
-                          corners,
-                          x,
-                          y,
-                          innerDiameter / 2
-                      )
-                  )
-              )
-            : outer
-        const gap = GerberCircuitJsonCopperImageProjector.#positive(
-            primitive.gap
-        )
-        const gaps = [
-            ...GerberCircuitJsonCopperImageProjector.#outline((corners) =>
-                GerberCircuitJsonOutlineShapes.rectangle(
-                    corners,
-                    x,
-                    y,
-                    outerDiameter * 2,
-                    gap
-                )
-            ),
-            ...GerberCircuitJsonCopperImageProjector.#outline((corners) =>
-                GerberCircuitJsonOutlineShapes.rectangle(
-                    corners,
-                    x,
-                    y,
-                    gap,
-                    outerDiameter * 2
-                )
-            )
-        ]
-        return GerberCircuitJsonCopperImageProjector.#rotate(
-            GerberAreaOperation.difference(ring, gaps),
-            primitive.rotation,
-            0,
-            0
-        )
-    }
-
-    /**
-     * Applies aperture mirror/scale/rotation and flash translation.
-     * @param {number[][][][]} geometry Local geometry.
+     * Mirrors, scales, and turns an image around its origin, and moves the
+     * origin to a point.
+     * @param {number[][][][]} geometry Geometry.
      * @param {Record<string, any>} transform Aperture transform.
-     * @param {unknown} translateX Flash X.
-     * @param {unknown} translateY Flash Y.
+     * @param {unknown} targetX Point X.
+     * @param {unknown} targetY Point Y.
+     * @param {unknown} [originX] Origin X.
+     * @param {unknown} [originY] Origin Y.
      * @returns {number[][][][]} Transformed geometry.
      */
     static #transform(
         geometry,
-        transform = {},
-        translateX = 0,
-        translateY = 0
+        transform,
+        targetX,
+        targetY,
+        originX = 0,
+        originY = 0
     ) {
+        const number = GerberCircuitJsonCopperImageProjector.#number
         const mirror = String(transform?.mirror || 'none')
-        const scale = GerberCircuitJsonCopperImageProjector.#number(
-            transform?.scale,
-            1
-        )
+        const scale = number(transform?.scale, 1)
         const scaleX = (mirror === 'x' || mirror === 'xy' ? -1 : 1) * scale
         const scaleY = (mirror === 'y' || mirror === 'xy' ? -1 : 1) * scale
-        const radians =
-            (GerberCircuitJsonCopperImageProjector.#number(
-                transform?.rotation
-            ) *
-                Math.PI) /
-            180
+        const radians = (number(transform?.rotation) * Math.PI) / 180
         const cosine = Math.cos(radians)
         const sine = Math.sin(radians)
-        const dx = GerberCircuitJsonCopperImageProjector.#number(translateX)
-        const dy = GerberCircuitJsonCopperImageProjector.#number(translateY)
+        const [toX, toY] = [number(targetX), number(targetY)]
+        const [fromX, fromY] = [number(originX), number(originY)]
         return geometry.map((polygon) =>
             polygon.map((ring) =>
                 ring.map(([x, y]) => {
-                    const scaledX = x * scaleX
-                    const scaledY = y * scaleY
+                    const localX = (x - fromX) * scaleX
+                    const localY = (y - fromY) * scaleY
                     return [
-                        dx + scaledX * cosine - scaledY * sine,
-                        dy + scaledX * sine + scaledY * cosine
+                        toX + localX * cosine - localY * sine,
+                        toY + localX * sine + localY * cosine
                     ]
                 })
             )
-        )
-    }
-
-    /**
-     * Applies an aperture transform around an already positioned flash center.
-     * The coordinates of the parts still require the explicit scale.
-     * @param {number[][][][]} geometry Positioned geometry.
-     * @param {Record<string, any>} transform Aperture transform.
-     * @param {unknown} pivotX Flash center X.
-     * @param {unknown} pivotY Flash center Y.
-     * @returns {number[][][][]} Transformed geometry.
-     */
-    static #transformAround(geometry, transform = {}, pivotX = 0, pivotY = 0) {
-        const mirror = String(transform?.mirror || 'none')
-        const scale = GerberCircuitJsonCopperImageProjector.#number(
-            transform?.scale,
-            1
-        )
-        const scaleX = (mirror === 'x' || mirror === 'xy' ? -1 : 1) * scale
-        const scaleY = (mirror === 'y' || mirror === 'xy' ? -1 : 1) * scale
-        const radians =
-            (GerberCircuitJsonCopperImageProjector.#number(
-                transform?.rotation
-            ) *
-                Math.PI) /
-            180
-        const cosine = Math.cos(radians)
-        const sine = Math.sin(radians)
-        const x = GerberCircuitJsonCopperImageProjector.#number(pivotX)
-        const y = GerberCircuitJsonCopperImageProjector.#number(pivotY)
-        return geometry.map((polygon) =>
-            polygon.map((ring) =>
-                ring.map(([pointX, pointY]) => {
-                    const localX = (pointX - x) * scaleX
-                    const localY = (pointY - y) * scaleY
-                    return [
-                        x + localX * cosine - localY * sine,
-                        y + localX * sine + localY * cosine
-                    ]
-                })
-            )
-        )
-    }
-
-    /**
-     * Rotates a MultiPolygon around one point.
-     * @param {number[][][][]} geometry Geometry.
-     * @param {unknown} rotation Rotation degrees.
-     * @param {number} x Pivot X.
-     * @param {number} y Pivot Y.
-     * @returns {number[][][][]} Rotated geometry.
-     */
-    static #rotate(geometry, rotation, x, y) {
-        const degrees = GerberCircuitJsonCopperImageProjector.#number(rotation)
-        if (!degrees) return geometry
-        return GerberCircuitJsonCopperImageProjector.#transformAround(
-            geometry,
-            { rotation: degrees },
-            x,
-            y
         )
     }
 

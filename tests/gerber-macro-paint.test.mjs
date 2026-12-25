@@ -5,8 +5,6 @@ import { ProjectLoader } from '../src/project.mjs'
 import { GerberPcbSvgRenderer } from '../src/legacy-renderers.mjs'
 import { SvgPaint } from './helpers/SvgPaint.mjs'
 
-const CANVAS = ['var(--canvas,#f8f5ef)', '1']
-
 // Every kind of part side by side, then parts that clear some of them.
 const PARTS = [
     '1,1,0.6,0,0',
@@ -22,16 +20,13 @@ const PARTS = [
     '4,0,3,2.9,-0.1,3.1,-0.1,3,0.1,2.9,-0.1,0',
     '20,0,0.1,5.8,0,6.2,0,0'
 ]
-const AREAS = ['circle', 'rect', 'polygon', 'region', 'moire', 'thermal']
-const CLEARED = ['circle', 'rect', 'polygon', 'region']
-
 /**
  * Writes a layer with a macro pad above a round pad and a track.
  * @param {string} purpose File function.
- * @param {string} [polarity] Polarity of the macro pad.
+ * @param {boolean} [isClear] Whether they clear a part of an area.
  * @returns {string} Gerber file.
  */
-const artwork = (purpose, polarity = 'D') =>
+const artwork = (purpose, isClear = false) =>
     [
         `%TF.FileFunction,${purpose}*%`,
         '%FSLAX46Y46*%',
@@ -39,11 +34,11 @@ const artwork = (purpose, polarity = 'D') =>
         `%AMPARTS*${PARTS.join('*')}*%`,
         '%ADD10PARTS*%',
         '%ADD11C,0.6*%',
+        ...(isClear ? AREA : []),
         'D11*',
         'X2000000Y4000000D03*',
         'X2000000Y6000000D02*',
         'G01X8000000Y6000000D01*',
-        `%LP${polarity}*%`,
         'D10*',
         'X2000000Y2000000D03*',
         'M02*'
@@ -74,6 +69,16 @@ const MASK = [
     'X9000000Y9000000D03*',
     'M02*'
 ].join('\n')
+const AREA = [
+    'G36*',
+    'X0Y0D02*',
+    'X9000000D01*',
+    'Y9000000D01*',
+    'X0D01*',
+    'Y0D01*',
+    'G37*',
+    '%LPC*%'
+]
 const STATES = {
     'without a solder mask': { 'made-F_Cu.gtl': TOP },
     'under solder mask': {
@@ -84,52 +89,46 @@ const STATES = {
     'on the silkscreen': { 'made-F_SilkS.gto': artwork('Legend,Top') }
 }
 
-for (const [state, files] of Object.entries(STATES)) {
-    test(`The parts of a macro pad ${state} look like other pads`, () => {
-        const paint = draw(files)
-        const colorOf = (selector, property) => {
-            const shapes = paint.find(selector)
-            assert.equal(shapes.length, 1, selector)
-            return ['', '-opacity'].map((detail) =>
-                paint.value(shapes[0], property + detail)
-            )
-        }
-        const pad = colorOf('.gerber-flash-circle', 'fill')
+/**
+ * Reads how the only shape with a selector is filled.
+ * @param {SvgPaint} paint Drawing.
+ * @param {string} selector Classes of the shape.
+ * @returns {{ tag: string, fill: string[] }} Its element, color, and opacity.
+ */
+const lookOf = (paint, selector) => {
+    const shapes = paint.find(selector)
+    assert.equal(shapes.length, 1, selector)
+    const [shape] = shapes
+    return {
+        tag: shape.tag,
+        fill: ['fill', 'fill-opacity'].map((name) => paint.value(shape, name))
+    }
+}
 
-        for (const kind of AREAS) {
-            const part = `.gerber-macro-${kind}.gerber-exposure-dark`
-            assert.deepEqual(colorOf(part, 'fill'), pad, kind)
-        }
-        assert.equal(
-            colorOf('.gerber-macro-line.gerber-exposure-dark', 'stroke')[0],
-            colorOf('.gerber-line', 'stroke')[0]
-        )
-        for (const kind of CLEARED) {
-            const part = `.gerber-macro-${kind}.gerber-exposure-clear`
-            assert.deepEqual(colorOf(part, 'fill'), CANVAS, kind)
-        }
-        assert.deepEqual(
-            colorOf('.gerber-macro-line.gerber-exposure-clear', 'stroke'),
-            CANVAS
-        )
+for (const [state, files] of Object.entries(STATES)) {
+    test(`A macro pad ${state} looks like other pads`, () => {
+        const paint = draw(files)
+        const pad = lookOf(paint, '.gerber-flash-macro')
+
+        // The parts of one shape can have neither seams nor other colors.
+        assert.equal(pad.tag, 'path')
+        assert.deepEqual(pad.fill, lookOf(paint, '.gerber-flash-circle').fill)
     })
 }
 
-test('A macro that clears copper clears it completely', () => {
-    const copper = { 'made-F_Cu.gtl': artwork('Copper,L1,Top', 'C') }
+test('What clears copper is black in its mask, also under solder mask', () => {
+    const copper = { 'made-F_Cu.gtl': artwork('Copper,L1,Top', true) }
     for (const mask of [{}, { 'made-F_Mask.gts': MASK }]) {
         const paint = draw({ ...copper, ...mask })
-        const parts = paint.find('.gerber-clear-mask .gerber-macro-primitive')
-
-        assert.equal(parts.length, PARTS.length)
-        for (const part of parts) {
-            const property = part.tag === 'line' ? 'stroke' : 'fill'
-            assert.deepEqual(
-                ['', '-opacity'].map((detail) =>
-                    paint.value(part, property + detail)
-                ),
-                ['#000', '1']
+        for (const kind of ['flash-macro', 'flash-circle', 'line']) {
+            const [shape, ...others] = paint.find(
+                `.gerber-clear-mask .gerber-${kind}`
             )
+            const property = kind === 'line' ? 'stroke' : 'fill'
+
+            assert.equal(others.length, 0)
+            assert.equal(paint.value(shape, property), '#000', kind)
+            assert.equal(paint.value(shape, `${property}-opacity`), '1', kind)
         }
     }
 })

@@ -73,6 +73,11 @@ and a stroke without a length is a dot. A half circle has 16 sides, and a side o
 an arc spans five degrees at most. Lines of an aperture macro keep their square
 ends.
 
+A pad made of a macro and an aperture with a hole are one image. Every part of a macro
+turns around the origin of the macro. A cleared part only erases earlier parts of the
+same macro, and a hole shows what lies below the pad. The shapes of a flashed block join
+those of the layer, so a clear one also erases what lies below the block.
+
 Composed borders lie on a grid of 0.000001 mm, and every step of the computation
 moves them by less than 0.000002 mm. An area that cannot be computed is missing
 from `model` and reported in `diagnostics`:
@@ -160,6 +165,23 @@ comment (`G04 #@! TF.FileFunction,Paste,Top*`):
 Other functions, such as `Glue,Top` or `AssemblyDrawing,Bot`, only tell the side
 of a `fabrication-layer`. Without a file function, the file name and its
 extension decide. Excellon files are recognized by their name and content.
+
+### Flashes
+
+| `shape`                                | Further fields                                   |
+| -------------------------------------- | ------------------------------------------------ |
+| `circle`, `polygon`, `rect`, `obround` | their size, and `hole` for an open middle        |
+| `macro`                                | `primitives` around the origin of the macro      |
+| `block`                                | `primitives` that have been moved to their place |
+
+- `transform` has `mirror`, `rotation`, and `scale`. They act in the order mirror, scale,
+  rotation around `x` and `y`. Sizes of standard apertures are scaled already.
+- All flashes of an aperture made of a macro share their `primitives`, so copy them before
+  you change them.
+- A flashed block with clear shapes becomes several flashes, one for every run of dark or
+  clear shapes. With clear polarity, dark and clear are exchanged.
+- The `transform` and the polarity of a block act on all of its `primitives`, which do not
+  contain them yet.
 
 ### Drill layers
 

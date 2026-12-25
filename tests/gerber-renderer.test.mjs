@@ -203,18 +203,6 @@ test('GerberPcbSvgRenderer makes shapes translucent through their colors', () =>
         style,
         /\.pcb-copper--surface \.gerber-flash\{fill-opacity:\.96;stroke-opacity:\.96;\}/u
     )
-    // The parts of a macro lie above each other and inherit from their flash.
-    assert.match(
-        style,
-        /\.pcb-copper--surface g\.gerber-flash\{stroke-opacity:\.9;\}/u
-    )
-    for (const [, selector] of style.matchAll(
-        /([^{}]+)\{[^{}]*(?:fill|stroke)-opacity:[^{}]*\}/gu
-    )) {
-        if (!selector.includes('.gerber-clear-mask')) {
-            assert.doesNotMatch(selector, /\.gerber-macro-/u)
-        }
-    }
 })
 
 test('GerberPcbSvgRenderer maps active side to app palette classes', () => {
@@ -302,7 +290,7 @@ test('GerberPcbSvgRenderer lets track widths scale in board units', () => {
     assert.match(markup, /<line[^>]+stroke-width="0\.5"/)
     assert.doesNotMatch(
         markup,
-        /\.gerber-primitive,\.gerber-macro-primitive\{vector-effect:non-scaling-stroke;\}/
+        /\.gerber-primitive\{vector-effect:non-scaling-stroke;\}/
     )
 })
 

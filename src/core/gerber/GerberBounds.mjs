@@ -59,6 +59,20 @@ export class GerberBounds {
     }
 
     /**
+     * Tells whether other bounds reach these.
+     * @param {GerberBounds} other Other bounds.
+     * @returns {boolean}
+     */
+    touches(other) {
+        return (
+            this.minX <= other.maxX &&
+            other.minX <= this.maxX &&
+            this.minY <= other.maxY &&
+            other.minY <= this.maxY
+        )
+    }
+
+    /**
      * Returns a plain bounds object.
      * @returns {{ minX: number, minY: number, maxX: number, maxY: number }}
      */

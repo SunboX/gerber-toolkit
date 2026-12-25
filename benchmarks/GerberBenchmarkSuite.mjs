@@ -18,7 +18,7 @@ const STRUCTURAL_CHECKSUMS = Object.freeze({
     repeat: '77d49e9c381212f4c35c86c4a6ebd8b937a1245f6af8065807eb6c45aaae1891',
     render: '006ec0bab3b85c723baf9bd47581d2e0a20a578bc06834d37ee5252b4784d3a3',
     currentRender:
-        'c462f38026106a6065d615b7b9abeaceb2a3bbfa0fdccb752d80b40a55468412',
+        'a4fc9379cd6b95145331c809a7ccdbc490e981e9035677b1f7e4c73b92f4d37e',
     baselineClone:
         'e05b9b3e9a29eb3b0bd40d4c3a42f805779eea699f6555fc708450df38f18acf',
     currentClone:
@@ -30,7 +30,7 @@ const STRUCTURAL_CHECKSUMS = Object.freeze({
     smallRender:
         'deb0a12d569b8dc6f2eee52772b1623122581c857b94d9636ae05f854b381a90',
     currentSmallRender:
-        '51d41528e7c36bccd5d7defa775e3cdc17308fb98c756edf22c1162e65efef9d'
+        '494a3073226f6c70382fd921931febe72c481d2803c7078c91b058ca3cf82deb'
 })
 
 /**

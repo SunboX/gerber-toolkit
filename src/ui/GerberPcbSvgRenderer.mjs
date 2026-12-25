@@ -1,9 +1,16 @@
+import { GerberCircuitJsonMacroImages } from '../convergence/GerberCircuitJsonMacroImages.mjs'
+import { GerberBounds } from '../core/gerber/GerberBounds.mjs'
+import { GerberFlashParts } from '../core/gerber/GerberFlashParts.mjs'
+import { GerberPrimitiveBuilder } from '../core/gerber/GerberPrimitiveBuilder.mjs'
 import { GerberBoardFillPathRenderer } from './GerberBoardFillPathRenderer.mjs'
 import { GerberPcbLayerViewModel } from './GerberPcbLayerViewModel.mjs'
 import { GerberPcbSvgBounds } from './GerberPcbSvgBounds.mjs'
 import { GerberPcbSvgClearMaskRenderer } from './GerberPcbSvgClearMaskRenderer.mjs'
 import { GerberPcbSvgStyles } from './GerberPcbSvgStyles.mjs'
 import { GerberSvgArcPath } from './GerberSvgArcPath.mjs'
+import { GerberSvgFlashPath } from './GerberSvgFlashPath.mjs'
+
+const MASK_PADDING = 1
 
 /**
  * Renders Gerber fabrication documents to deterministic SVG.
@@ -59,17 +66,19 @@ export class GerberPcbSvgRenderer {
             GerberPcbLayerViewModel.coordinateTransform(bounds, side) +
             '">' +
             GerberBoardFillPathRenderer.render(layers) +
-            layers
-                .map((layer) =>
-                    GerberPcbSvgRenderer.#renderLayer(
-                        layer,
-                        side,
-                        renderContext,
-                        bounds,
-                        renderMode
+            // Boards flash the same few macros many times.
+            GerberCircuitJsonMacroImages.during(() =>
+                layers
+                    .map((layer) =>
+                        GerberPcbSvgRenderer.#renderLayer(
+                            layer,
+                            side,
+                            renderContext,
+                            renderMode
+                        )
                     )
-                )
-                .join('') +
+                    .join('')
+            ) +
             '</g>' +
             '</svg>'
         )
@@ -136,11 +145,10 @@ export class GerberPcbSvgRenderer {
      * @param {object} layer Source layer.
      * @param {'top' | 'bottom'} side Active board side.
      * @param {object} renderContext Render context.
-     * @param {{ minX: number, minY: number, width: number, height: number }} bounds Render bounds.
      * @param {string} renderMode Active Gerber render mode.
      * @returns {string}
      */
-    static #renderLayer(layer, side, renderContext, bounds, renderMode) {
+    static #renderLayer(layer, side, renderContext, renderMode) {
         const className =
             'gerber-layer gerber-role-' +
             GerberPcbSvgRenderer.#classToken(layer.role) +
@@ -149,8 +157,7 @@ export class GerberPcbSvgRenderer {
             })
         const primitiveContent = GerberPcbSvgRenderer.#renderLayerPrimitives(
             layer,
-            renderContext,
-            bounds
+            renderContext
         )
         const drillContent = (layer.drills || [])
             .map((drill) => GerberPcbSvgRenderer.#renderDrill(drill, layer))
@@ -174,10 +181,9 @@ export class GerberPcbSvgRenderer {
      * Renders source primitives with Gerber dark/clear polarity composition.
      * @param {object} layer Source layer.
      * @param {object} renderContext Render context.
-     * @param {{ minX: number, minY: number, width: number, height: number }} bounds Render bounds.
      * @returns {string}
      */
-    static #renderLayerPrimitives(layer, renderContext, bounds) {
+    static #renderLayerPrimitives(layer, renderContext) {
         const primitives = Array.isArray(layer?.primitives)
             ? layer.primitives
             : []
@@ -189,8 +195,7 @@ export class GerberPcbSvgRenderer {
                     segment,
                     index,
                     layer,
-                    renderContext,
-                    bounds
+                    renderContext
                 )
             )
             .join('')
@@ -198,30 +203,41 @@ export class GerberPcbSvgRenderer {
 
     /**
      * Groups dark primitives with the later clear primitives that erase them.
+     * One that lies beside a group changes nothing there. Without this, the
+     * masks of a panel would hold the clear shapes of all of its boards.
      * @param {object[]} primitives Source primitives in file order.
-     * @returns {{ primitives: object[], clearPrimitives: object[] }[]}
+     * @returns {{ primitives: object[], clearPrimitives: object[], bounds?: GerberBounds }[]}
      */
     static #polaritySegments(primitives) {
+        const isClear = GerberPcbSvgRenderer.#isClearPrimitive
+        if (!primitives.some(isClear)) {
+            return [{ primitives, clearPrimitives: [] }]
+        }
+
         const segments = []
         let activeSegment = null
-
-        for (const primitive of primitives || []) {
-            if (GerberPcbSvgRenderer.#isClearPrimitive(primitive)) {
+        for (const primitive of primitives) {
+            const bounds = new GerberBounds()
+            GerberPrimitiveBuilder.includeBounds(bounds, primitive)
+            if (isClear(primitive)) {
                 for (const segment of segments) {
+                    if (!segment.bounds.touches(bounds)) continue
                     segment.clearPrimitives.push(primitive)
+                    if (segment === activeSegment) activeSegment = null
                 }
-                activeSegment = null
                 continue
             }
 
             if (!activeSegment) {
                 activeSegment = {
                     primitives: [],
-                    clearPrimitives: []
+                    clearPrimitives: [],
+                    bounds: new GerberBounds()
                 }
                 segments.push(activeSegment)
             }
             activeSegment.primitives.push(primitive)
+            activeSegment.bounds.includeBounds(bounds)
         }
 
         return segments
@@ -229,20 +245,13 @@ export class GerberPcbSvgRenderer {
 
     /**
      * Renders one polarity-composed primitive segment.
-     * @param {{ primitives: object[], clearPrimitives: object[] }} segment Segment model.
+     * @param {{ primitives: object[], clearPrimitives: object[], bounds?: GerberBounds }} segment Segment model.
      * @param {number} index Segment index.
      * @param {object} layer Source layer.
      * @param {object} renderContext Render context.
-     * @param {{ minX: number, minY: number, width: number, height: number }} bounds Render bounds.
      * @returns {string}
      */
-    static #renderPolaritySegment(
-        segment,
-        index,
-        layer,
-        renderContext,
-        bounds
-    ) {
+    static #renderPolaritySegment(segment, index, layer, renderContext) {
         const content = segment.primitives
             .map((primitive) =>
                 GerberPcbSvgRenderer.#renderPrimitive(
@@ -257,6 +266,15 @@ export class GerberPcbSvgRenderer {
         }
 
         const maskId = GerberPcbSvgRenderer.#clearMaskId(layer, index)
+        // A browser needs a surface of this size for each mask. The strokes of
+        // outlines can be wider than those of their file.
+        const { minX, minY, maxX, maxY } = segment.bounds
+        const bounds = {
+            minX: GerberPcbSvgRenderer.#round(minX - MASK_PADDING),
+            minY: GerberPcbSvgRenderer.#round(minY - MASK_PADDING),
+            width: GerberPcbSvgRenderer.#round(maxX - minX + MASK_PADDING * 2),
+            height: GerberPcbSvgRenderer.#round(maxY - minY + MASK_PADDING * 2)
+        }
         return (
             GerberPcbSvgClearMaskRenderer.render({
                 maskId,
@@ -311,8 +329,8 @@ export class GerberPcbSvgRenderer {
      * @returns {string}
      */
     static #renderPrimitive(primitive, layer, renderContext) {
-        if (primitive.shape === 'macro') {
-            return GerberPcbSvgRenderer.#renderMacroFlash(
+        if (primitive.shape === 'macro' || primitive.hole) {
+            return GerberPcbSvgRenderer.#renderFlashImage(
                 primitive,
                 layer,
                 renderContext
@@ -368,7 +386,7 @@ export class GerberPcbSvgRenderer {
             )
         }
 
-        if (primitive.shape === 'rect') {
+        if (primitive.shape === 'rect' || primitive.shape === 'obround') {
             return GerberPcbSvgRenderer.#renderRectFlash(
                 primitive,
                 layer,
@@ -378,14 +396,6 @@ export class GerberPcbSvgRenderer {
 
         if (primitive.shape === 'polygon') {
             return GerberPcbSvgRenderer.#renderPolygonFlash(
-                primitive,
-                layer,
-                renderContext
-            )
-        }
-
-        if (primitive.shape === 'obround') {
-            return GerberPcbSvgRenderer.#renderObroundFlash(
                 primitive,
                 layer,
                 renderContext
@@ -470,32 +480,39 @@ export class GerberPcbSvgRenderer {
     }
 
     /**
-     * Renders a rectangular flash.
+     * Renders a flash with straight sides, or one with two round ends.
      * @param {object} primitive Flash primitive.
      * @param {object} layer Source layer.
      * @param {object} renderContext Render context.
      * @returns {string}
      */
     static #renderRectFlash(primitive, layer, renderContext) {
+        const { shape, x, y, width, height } = primitive
+        // The parser has scaled the size, and a mirrored one looks the same.
+        const rotation = Number(primitive.transform?.rotation || 0)
+        const radius = Math.min(width, height) / 2
         return (
             '<rect class="' +
             GerberPcbSvgRenderer.#primitiveClass(
                 primitive,
-                'gerber-flash gerber-flash-rect',
+                'gerber-flash gerber-flash-' + shape,
                 layer,
                 renderContext
             ) +
             '"' +
             GerberPcbSvgRenderer.#primitiveAttributes(primitive) +
-            GerberPcbSvgRenderer.#transformAttribute(primitive, true) +
+            (rotation
+                ? ' transform="rotate(' + rotation + ' ' + x + ' ' + y + ')"'
+                : '') +
             ' x="' +
-            (primitive.x - primitive.width / 2) +
+            (x - width / 2) +
             '" y="' +
-            (primitive.y - primitive.height / 2) +
+            (y - height / 2) +
             '" width="' +
-            primitive.width +
+            width +
             '" height="' +
-            primitive.height +
+            height +
+            (shape === 'obround' ? '" rx="' + radius + '" ry="' + radius : '') +
             '" />'
         )
     }
@@ -508,22 +525,23 @@ export class GerberPcbSvgRenderer {
      * @returns {string}
      */
     static #renderPolygonFlash(primitive, layer, renderContext) {
-        const radius = primitive.diameter / 2
-        const points = []
-        for (let index = 0; index < primitive.vertices; index += 1) {
-            const angle =
-                (Math.PI * 2 * index) / primitive.vertices +
-                ((primitive.rotation || 0) * Math.PI) / 180
-            points.push(
-                GerberPcbSvgRenderer.#round(
-                    primitive.x + Math.cos(angle) * radius
-                ) +
-                    ',' +
-                    GerberPcbSvgRenderer.#round(
-                        primitive.y + Math.sin(angle) * radius
-                    )
+        const [{ points }] = GerberFlashParts.shapes(
+            GerberFlashParts.of(primitive)
+        )
+        const transform = GerberFlashParts.transform(primitive)
+        const corners = points.map((point) => {
+            const { x, y } = GerberPrimitiveBuilder.transformPoint(
+                point,
+                transform,
+                primitive.x,
+                primitive.y
             )
-        }
+            return (
+                GerberPcbSvgRenderer.#round(x) +
+                ',' +
+                GerberPcbSvgRenderer.#round(y)
+            )
+        })
         return (
             '<polygon class="' +
             GerberPcbSvgRenderer.#primitiveClass(
@@ -534,76 +552,43 @@ export class GerberPcbSvgRenderer {
             ) +
             '"' +
             GerberPcbSvgRenderer.#primitiveAttributes(primitive) +
-            GerberPcbSvgRenderer.#transformAttribute(primitive, true) +
             ' points="' +
-            points.join(' ') +
+            corners.join(' ') +
             '" />'
         )
     }
 
     /**
-     * Renders an obround flash.
+     * Renders the flash of a macro or of an aperture with a hole. All of its
+     * parts are one path, so they have one color, and cleared places are empty.
      * @param {object} primitive Flash primitive.
      * @param {object} layer Source layer.
      * @param {object} renderContext Render context.
      * @returns {string}
      */
-    static #renderObroundFlash(primitive, layer, renderContext) {
-        const radius = Math.min(primitive.width, primitive.height) / 2
-        return (
-            '<rect class="' +
-            GerberPcbSvgRenderer.#primitiveClass(
-                primitive,
-                'gerber-flash gerber-flash-obround',
-                layer,
-                renderContext
-            ) +
-            '"' +
-            GerberPcbSvgRenderer.#primitiveAttributes(primitive) +
-            GerberPcbSvgRenderer.#transformAttribute(primitive, true) +
-            ' x="' +
-            (primitive.x - primitive.width / 2) +
-            '" y="' +
-            (primitive.y - primitive.height / 2) +
-            '" width="' +
-            primitive.width +
-            '" height="' +
-            primitive.height +
-            '" rx="' +
-            radius +
-            '" ry="' +
-            radius +
-            '" />'
-        )
-    }
+    static #renderFlashImage(primitive, layer, renderContext) {
+        const data = GerberSvgFlashPath.data(primitive)
+        if (!data) return ''
 
-    /**
-     * Renders an aperture macro flash.
-     * @param {object} primitive Macro flash primitive.
-     * @param {object} layer Source layer.
-     * @param {object} renderContext Render context.
-     * @returns {string}
-     */
-    static #renderMacroFlash(primitive, layer, renderContext) {
-        const content = (primitive.primitives || [])
-            .map((child) => GerberPcbSvgRenderer.#renderMacroPrimitive(child))
-            .join('')
+        const { shape, name } = primitive
         return (
-            '<g class="' +
+            '<path class="' +
             GerberPcbSvgRenderer.#primitiveClass(
                 primitive,
-                'gerber-flash gerber-flash-macro',
+                'gerber-flash gerber-flash-' + shape,
                 layer,
                 renderContext
             ) +
-            '" data-macro-name="' +
-            GerberPcbSvgRenderer.#escape(primitive.name || '') +
+            (shape === 'macro'
+                ? '" data-macro-name="' +
+                  GerberPcbSvgRenderer.#escape(name || '')
+                : '') +
             '"' +
             GerberPcbSvgRenderer.#primitiveAttributes(primitive) +
             GerberPcbSvgRenderer.#transformAttribute(primitive) +
-            '>' +
-            content +
-            '</g>'
+            ' d="' +
+            data +
+            '" />'
         )
     }
 
@@ -624,181 +609,18 @@ export class GerberPcbSvgRenderer {
                 )
             )
             .join('')
+        // A block can be a whole board. Its shapes tell what they are, so a page
+        // that hides pads keeps the tracks of the block.
         return (
-            '<g class="' +
-            GerberPcbSvgRenderer.#primitiveClass(
-                primitive,
-                'gerber-flash gerber-flash-block',
-                layer,
-                renderContext
-            ) +
+            '<g class="gerber-primitive gerber-flash gerber-flash-block' +
+            ' gerber-polarity-' +
+            GerberPcbSvgRenderer.#classToken(primitive.polarity || 'dark') +
             '"' +
             GerberPcbSvgRenderer.#primitiveAttributes(primitive) +
+            GerberPcbSvgRenderer.#transformAttribute(primitive) +
             '>' +
             content +
             '</g>'
-        )
-    }
-
-    /**
-     * Renders one macro child primitive.
-     * @param {object} primitive Macro child primitive.
-     * @returns {string}
-     */
-    static #renderMacroPrimitive(primitive) {
-        const className =
-            'gerber-macro-primitive gerber-macro-' +
-            GerberPcbSvgRenderer.#classToken(primitive.type) +
-            ' gerber-exposure-' +
-            GerberPcbSvgRenderer.#classToken(primitive.exposure || 'dark')
-        const exposure =
-            ' data-exposure="' +
-            GerberPcbSvgRenderer.#escape(primitive.exposure || 'dark') +
-            '"'
-
-        if (primitive.type === 'line') {
-            return (
-                '<line class="' +
-                className +
-                '"' +
-                exposure +
-                GerberPcbSvgRenderer.#macroRotationAttribute(primitive) +
-                ' x1="' +
-                primitive.x1 +
-                '" y1="' +
-                primitive.y1 +
-                '" x2="' +
-                primitive.x2 +
-                '" y2="' +
-                primitive.y2 +
-                '" stroke-width="' +
-                primitive.width +
-                '" />'
-            )
-        }
-
-        if (primitive.type === 'rect') {
-            return GerberPcbSvgRenderer.#renderMacroRect(
-                primitive,
-                className,
-                exposure
-            )
-        }
-
-        if (primitive.type === 'polygon') {
-            return GerberPcbSvgRenderer.#renderMacroPolygon(
-                primitive,
-                className,
-                exposure
-            )
-        }
-
-        if (primitive.type === 'region') {
-            const points = (primitive.points || [])
-                .map((point) => point.x + ',' + point.y)
-                .join(' ')
-            return (
-                '<polygon class="' +
-                className +
-                '"' +
-                exposure +
-                GerberPcbSvgRenderer.#macroRotationAttribute(primitive) +
-                ' points="' +
-                points +
-                '" />'
-            )
-        }
-
-        if (primitive.type === 'thermal' || primitive.type === 'moire') {
-            return (
-                '<circle class="' +
-                className +
-                '"' +
-                exposure +
-                GerberPcbSvgRenderer.#macroRotationAttribute(primitive) +
-                ' cx="' +
-                primitive.x +
-                '" cy="' +
-                primitive.y +
-                '" r="' +
-                Number(primitive.outerDiameter || 0) / 2 +
-                '" />'
-            )
-        }
-
-        return (
-            '<circle class="' +
-            className +
-            '"' +
-            exposure +
-            ' cx="' +
-            primitive.x +
-            '" cy="' +
-            primitive.y +
-            '" r="' +
-            primitive.diameter / 2 +
-            '" />'
-        )
-    }
-
-    /**
-     * Renders a rectangular macro child.
-     * @param {object} primitive Macro child primitive.
-     * @param {string} className Class attribute value.
-     * @param {string} exposure Exposure attributes.
-     * @returns {string}
-     */
-    static #renderMacroRect(primitive, className, exposure) {
-        return (
-            '<rect class="' +
-            className +
-            '"' +
-            exposure +
-            GerberPcbSvgRenderer.#macroRotationAttribute(primitive, true) +
-            ' x="' +
-            (primitive.x - primitive.width / 2) +
-            '" y="' +
-            (primitive.y - primitive.height / 2) +
-            '" width="' +
-            primitive.width +
-            '" height="' +
-            primitive.height +
-            '" />'
-        )
-    }
-
-    /**
-     * Renders a polygonal macro child.
-     * @param {object} primitive Macro child primitive.
-     * @param {string} className Class attribute value.
-     * @param {string} exposure Exposure attributes.
-     * @returns {string}
-     */
-    static #renderMacroPolygon(primitive, className, exposure) {
-        const radius = primitive.diameter / 2
-        const points = []
-        for (let index = 0; index < primitive.vertices; index += 1) {
-            const angle =
-                (Math.PI * 2 * index) / primitive.vertices +
-                ((primitive.rotation || 0) * Math.PI) / 180
-            points.push(
-                GerberPcbSvgRenderer.#round(
-                    primitive.x + Math.cos(angle) * radius
-                ) +
-                    ',' +
-                    GerberPcbSvgRenderer.#round(
-                        primitive.y + Math.sin(angle) * radius
-                    )
-            )
-        }
-        return (
-            '<polygon class="' +
-            className +
-            '"' +
-            exposure +
-            ' points="' +
-            points.join(' ') +
-            '" />'
         )
     }
 
@@ -882,68 +704,31 @@ export class GerberPcbSvgRenderer {
     }
 
     /**
-     * Builds an SVG rotation attribute for a macro child primitive.
-     * @param {object} primitive Macro child primitive.
-     * @param {boolean} [centered] Whether the rotation pivots on primitive x/y.
+     * Builds the attribute that mirrors, scales, and turns a flash and moves it
+     * to its place.
+     * @param {object} primitive Flash of a macro, an aperture with a hole, or a block.
      * @returns {string}
      */
-    static #macroRotationAttribute(primitive, centered = false) {
-        const rotation = GerberPcbSvgRenderer.#round(primitive.rotation || 0)
-        if (!rotation) return ''
-
-        if (!centered) {
-            return ' transform="rotate(' + rotation + ')"'
+    static #transformAttribute(primitive) {
+        const { x = 0, y = 0, shape } = primitive
+        const { mirror, rotation, scale } =
+            GerberFlashParts.transform(primitive)
+        const size = Number(scale || 1)
+        const scaleX = mirror === 'x' || mirror === 'xy' ? -size : size
+        const scaleY = mirror === 'y' || mirror === 'xy' ? -size : size
+        const steps = [
+            Number(rotation) ? 'rotate(' + rotation + ')' : '',
+            scaleX !== 1 || scaleY !== 1
+                ? 'scale(' + scaleX + ' ' + scaleY + ')'
+                : ''
+        ].filter(Boolean)
+        const isPlaced = shape === 'block'
+        // The shapes of a block are at its place already.
+        if ((x || y) && (steps.length || !isPlaced)) {
+            steps.unshift('translate(' + x + ' ' + y + ')')
+            if (isPlaced) steps.push('translate(' + -x + ' ' + -y + ')')
         }
-
-        return (
-            ' transform="rotate(' +
-            rotation +
-            ' ' +
-            GerberPcbSvgRenderer.#round(primitive.x || 0) +
-            ' ' +
-            GerberPcbSvgRenderer.#round(primitive.y || 0) +
-            ')"'
-        )
-    }
-
-    /**
-     * Builds an SVG transform attribute from aperture transform metadata.
-     * @param {object} primitive Primitive model.
-     * @param {boolean} [centered] Whether the transform should pivot on x/y.
-     * @returns {string}
-     */
-    static #transformAttribute(primitive, centered = false) {
-        const transform = primitive.transform || {}
-        const scale = Number(transform.scale || 1)
-        const mirror = transform.mirror || 'none'
-        const rotation = Number(transform.rotation || 0)
-        const scaleX = (mirror === 'x' || mirror === 'xy' ? -1 : 1) * scale
-        const scaleY = (mirror === 'y' || mirror === 'xy' ? -1 : 1) * scale
-        const parts = []
-
-        if (!centered && (primitive.x || primitive.y)) {
-            parts.push('translate(' + primitive.x + ' ' + primitive.y + ')')
-        }
-
-        if (rotation) {
-            parts.push(
-                centered
-                    ? 'rotate(' +
-                          rotation +
-                          ' ' +
-                          primitive.x +
-                          ' ' +
-                          primitive.y +
-                          ')'
-                    : 'rotate(' + rotation + ')'
-            )
-        }
-
-        if (scaleX !== 1 || scaleY !== 1) {
-            parts.push('scale(' + scaleX + ' ' + scaleY + ')')
-        }
-
-        return parts.length ? ' transform="' + parts.join(' ') + '"' : ''
+        return steps.length ? ' transform="' + steps.join(' ') + '"' : ''
     }
 
     /**

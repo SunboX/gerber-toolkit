@@ -1,4 +1,5 @@
-import { GerberArcSampler } from '../core/gerber/GerberArcSampler.mjs'
+import { GerberBounds } from '../core/gerber/GerberBounds.mjs'
+import { GerberPrimitiveBuilder } from '../core/gerber/GerberPrimitiveBuilder.mjs'
 
 const VIEW_BOX_PADDING = 4
 
@@ -45,205 +46,22 @@ export class GerberPcbSvgBounds {
     /**
      * Resolves bounds for the layers currently visible in the SVG.
      * @param {object[]} layers Rendered layers.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
+     * @returns {GerberBounds | null}
      */
     static #layerBounds(layers) {
-        return (Array.isArray(layers) ? layers : []).reduce((bounds, layer) => {
-            let nextBounds = bounds
+        const bounds = new GerberBounds()
+        for (const layer of Array.isArray(layers) ? layers : []) {
             for (const primitive of layer.primitives || []) {
-                nextBounds = GerberPcbSvgBounds.#includeBounds(
-                    nextBounds,
-                    GerberPcbSvgBounds.#primitiveBounds(primitive)
-                )
+                GerberPrimitiveBuilder.includeBounds(bounds, primitive)
             }
             for (const drill of layer.drills || []) {
-                nextBounds = GerberPcbSvgBounds.#includeBounds(
-                    nextBounds,
-                    GerberPcbSvgBounds.#drillBounds(drill)
-                )
-            }
-            return nextBounds
-        }, null)
-    }
-
-    /**
-     * Resolves one primitive's drawing bounds.
-     * @param {object} primitive Primitive model.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #primitiveBounds(primitive) {
-        if (primitive.type === 'arc') {
-            const radius = Number(primitive.width || 0) / 2
-            return GerberArcSampler.extrema(primitive).reduce(
-                (bounds, point) =>
-                    GerberPcbSvgBounds.#includeBounds(
-                        bounds,
-                        GerberPcbSvgBounds.#centerBounds(
-                            point.x,
-                            point.y,
-                            radius
-                        )
-                    ),
-                null
-            )
-        }
-
-        if (primitive.type === 'line') {
-            const radius = Number(primitive.width || 0) / 2
-            return {
-                minX: Math.min(primitive.x1, primitive.x2) - radius,
-                minY: Math.min(primitive.y1, primitive.y2) - radius,
-                maxX: Math.max(primitive.x1, primitive.x2) + radius,
-                maxY: Math.max(primitive.y1, primitive.y2) + radius
+                // A round hole has one point, and a slot has two ends.
+                const { x, y, x1 = x, y1 = y, x2 = x, y2 = y } = drill
+                const radius = Math.max(Number(drill.diameter || 0), 0) / 2
+                bounds.includeSegment(x1, y1, x2, y2, radius)
             }
         }
-
-        if (primitive.type === 'region') {
-            return GerberPcbSvgBounds.#pointBounds(primitive.points || [])
-        }
-
-        if (primitive.shape === 'macro') {
-            return GerberPcbSvgBounds.#macroBounds(primitive)
-        }
-
-        const radius =
-            Math.max(
-                Number(primitive.diameter || 0),
-                Number(primitive.width || 0),
-                Number(primitive.height || 0)
-            ) / 2
-        return GerberPcbSvgBounds.#centerBounds(
-            primitive.x,
-            primitive.y,
-            radius
-        )
-    }
-
-    /**
-     * Resolves one macro flash's approximate drawing bounds.
-     * @param {object} primitive Macro flash primitive.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #macroBounds(primitive) {
-        const childBounds = (primitive.primitives || []).reduce(
-            (bounds, child) =>
-                GerberPcbSvgBounds.#includeBounds(
-                    bounds,
-                    GerberPcbSvgBounds.#primitiveBounds(child)
-                ),
-            null
-        )
-        if (!childBounds) {
-            return GerberPcbSvgBounds.#centerBounds(primitive.x, primitive.y, 0)
-        }
-
-        const offsetX = Number(primitive.x || 0)
-        const offsetY = Number(primitive.y || 0)
-        return {
-            minX: childBounds.minX + offsetX,
-            minY: childBounds.minY + offsetY,
-            maxX: childBounds.maxX + offsetX,
-            maxY: childBounds.maxY + offsetY
-        }
-    }
-
-    /**
-     * Resolves one drill hit's drawing bounds.
-     * @param {object} drill Drill hit.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #drillBounds(drill) {
-        const radius = Number(drill.diameter || 0) / 2
-        if (drill.type === 'slot') {
-            return {
-                minX: Math.min(drill.x1, drill.x2) - radius,
-                minY: Math.min(drill.y1, drill.y2) - radius,
-                maxX: Math.max(drill.x1, drill.x2) + radius,
-                maxY: Math.max(drill.y1, drill.y2) + radius
-            }
-        }
-
-        return GerberPcbSvgBounds.#centerBounds(drill.x, drill.y, radius)
-    }
-
-    /**
-     * Builds square bounds around one center point.
-     * @param {number} x Center x.
-     * @param {number} y Center y.
-     * @param {number} radius Radius.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #centerBounds(x, y, radius) {
-        const centerX = Number(x)
-        const centerY = Number(y)
-        const extent = Math.max(Number(radius || 0), 0)
-        if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) {
-            return null
-        }
-
-        return {
-            minX: centerX - extent,
-            minY: centerY - extent,
-            maxX: centerX + extent,
-            maxY: centerY + extent
-        }
-    }
-
-    /**
-     * Resolves bounds for point-list geometry.
-     * @param {{ x: number, y: number }[]} points Point list.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #pointBounds(points) {
-        return (Array.isArray(points) ? points : []).reduce(
-            (bounds, point) =>
-                GerberPcbSvgBounds.#includePoint(bounds, point.x, point.y),
-            null
-        )
-    }
-
-    /**
-     * Merges two bounds.
-     * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} bounds Current bounds.
-     * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} candidate Candidate bounds.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #includeBounds(bounds, candidate) {
-        if (!candidate) return bounds
-        return GerberPcbSvgBounds.#includePoint(
-            GerberPcbSvgBounds.#includePoint(
-                bounds,
-                candidate.minX,
-                candidate.minY
-            ),
-            candidate.maxX,
-            candidate.maxY
-        )
-    }
-
-    /**
-     * Includes one point in a bounds object.
-     * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} bounds Current bounds.
-     * @param {number} x Point x.
-     * @param {number} y Point y.
-     * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
-     */
-    static #includePoint(bounds, x, y) {
-        const pointX = Number(x)
-        const pointY = Number(y)
-        if (!Number.isFinite(pointX) || !Number.isFinite(pointY)) {
-            return bounds
-        }
-        if (!bounds) {
-            return { minX: pointX, minY: pointY, maxX: pointX, maxY: pointY }
-        }
-
-        return {
-            minX: Math.min(bounds.minX, pointX),
-            minY: Math.min(bounds.minY, pointY),
-            maxX: Math.max(bounds.maxX, pointX),
-            maxY: Math.max(bounds.maxY, pointY)
-        }
+        return Number.isFinite(bounds.minX) ? bounds : null
     }
 
     /**

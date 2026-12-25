@@ -29,6 +29,15 @@ export class SvgPaths {
     }
 
     /**
+     * Returns the points along every closed part of a path.
+     * @param {string} data Path data with the commands M, L, A, and Z.
+     * @returns {number[][][]} Points by part.
+     */
+    static rings(data) {
+        return data.split(/(?=M)/u).map((part) => SvgPaths.points(part))
+    }
+
+    /**
      * Returns the largest distance of some points from a path.
      * @param {number[][]} points Points that should lie on the path.
      * @param {number[][]} path Points along the path.

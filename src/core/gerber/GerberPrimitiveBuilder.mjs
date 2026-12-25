@@ -1,5 +1,5 @@
 import { GerberArcSampler } from './GerberArcSampler.mjs'
-import { GerberBounds } from './GerberBounds.mjs'
+import { GerberFlashParts } from './GerberFlashParts.mjs'
 
 /**
  * Appends Gerber primitives while applying repeat, metadata, and bounds.
@@ -195,213 +195,73 @@ export class GerberPrimitiveBuilder {
      * Includes one positioned primitive in bounds.
      * @param {object} bounds Bounds accumulator.
      * @param {object} primitive Primitive.
+     * @param {(point: { x: number, y: number }) => { x: number, y: number }} [move] Moves points of a flashed block to their place.
+     * @param {number} [scale] Scale of the block.
      * @returns {void}
      */
-    static includeBounds(bounds, primitive) {
-        if (primitive.type === 'line') {
-            bounds.includeSegment(
-                primitive.x1,
-                primitive.y1,
-                primitive.x2,
-                primitive.y2,
-                Number(primitive.width || 0) / 2
-            )
-            return
+    static includeBounds(bounds, primitive, move = null, scale = 1) {
+        const { type, shape, x, y, transform } = primitive
+        const radius = (Number(primitive.width || 0) * scale) / 2
+        const include = (point, reach) => {
+            const place = move ? move(point) : point
+            bounds.includePoint(place.x, place.y, reach)
         }
 
-        if (primitive.type === 'arc') {
-            const radius = Number(primitive.width || 0) / 2
-            for (const point of GerberArcSampler.extrema(primitive)) {
-                bounds.includePoint(point.x, point.y, radius)
+        if (type === 'line') {
+            include({ x: primitive.x1, y: primitive.y1 }, radius)
+            include({ x: primitive.x2, y: primitive.y2 }, radius)
+        } else if (type === 'arc') {
+            // The outermost points of a turned arc are not those of the arc.
+            const points = move
+                ? GerberArcSampler.points(primitive)
+                : GerberArcSampler.extrema(primitive)
+            for (const point of points) include(point, radius)
+        } else if (type === 'region') {
+            for (const point of primitive.points || []) include(point)
+        } else if (shape === 'block') {
+            const moveChild = (point) => {
+                const place = GerberPrimitiveBuilder.transformPoint(
+                    { x: point.x - x, y: point.y - y },
+                    transform,
+                    x,
+                    y
+                )
+                return move ? move(place) : place
             }
-            return
-        }
-
-        if (primitive.type === 'region') {
-            for (const point of primitive.points || []) {
-                bounds.includePoint(point.x, point.y)
-            }
-            return
-        }
-
-        if (primitive.shape === 'block') {
             for (const child of primitive.primitives || []) {
-                GerberPrimitiveBuilder.#includeTransformedBounds(
+                GerberPrimitiveBuilder.includeBounds(
                     bounds,
                     child,
-                    primitive.transform,
-                    primitive.x,
-                    primitive.y
+                    moveChild,
+                    scale * Number(transform?.scale || 1)
                 )
             }
-            return
-        }
-
-        if (primitive.shape === 'macro') {
-            GerberPrimitiveBuilder.#includeMacroBounds(bounds, primitive)
-            return
-        }
-
-        GerberPrimitiveBuilder.#includeFlashBounds(bounds, primitive)
-    }
-
-    /**
-     * Includes a macro flash in bounds.
-     * @param {object} bounds Bounds accumulator.
-     * @param {object} primitive Macro flash primitive.
-     * @returns {void}
-     */
-    static #includeMacroBounds(bounds, primitive) {
-        const scale = Number(primitive.transform?.scale || 1)
-        for (const child of primitive.primitives || []) {
-            if (child.type === 'line') {
-                const childStart = GerberPrimitiveBuilder.#rotatePoint(
-                    { x: child.x1, y: child.y1 },
-                    child.rotation
-                )
-                const childEnd = GerberPrimitiveBuilder.#rotatePoint(
-                    { x: child.x2, y: child.y2 },
-                    child.rotation
-                )
-                const start = GerberPrimitiveBuilder.transformPoint(
-                    childStart,
-                    primitive.transform,
-                    primitive.x,
-                    primitive.y
-                )
-                const end = GerberPrimitiveBuilder.transformPoint(
-                    childEnd,
-                    primitive.transform,
-                    primitive.x,
-                    primitive.y
-                )
-                bounds.includeSegment(
-                    start.x,
-                    start.y,
-                    end.x,
-                    end.y,
-                    (Number(child.width || 0) * scale) / 2
-                )
-                continue
-            }
-
-            if (child.type === 'region') {
-                for (const point of child.points || []) {
-                    const transformed = GerberPrimitiveBuilder.transformPoint(
-                        GerberPrimitiveBuilder.#rotatePoint(
-                            point,
-                            child.rotation
-                        ),
-                        primitive.transform,
-                        primitive.x,
-                        primitive.y
+        } else {
+            const own = GerberFlashParts.transform(primitive)
+            GerberPrimitiveBuilder.#includeShapes(
+                GerberFlashParts.shapes(GerberFlashParts.of(primitive)),
+                (point, reach) =>
+                    include(
+                        GerberPrimitiveBuilder.transformPoint(point, own, x, y),
+                        reach * scale * Number(own.scale || 1)
                     )
-                    bounds.includePoint(transformed.x, transformed.y)
-                }
-                continue
-            }
-
-            const diameter = Math.max(
-                Number(child.diameter || 0),
-                Number(child.outerDiameter || 0),
-                Number(child.width || 0),
-                Number(child.height || 0)
             )
-            const center = GerberPrimitiveBuilder.transformPoint(
-                GerberPrimitiveBuilder.#rotatePoint(
-                    { x: child.x, y: child.y },
-                    child.rotation
-                ),
-                primitive.transform,
-                primitive.x,
-                primitive.y
-            )
-            bounds.includePoint(center.x, center.y, (diameter * scale) / 2)
         }
     }
 
     /**
-     * Includes a block child after applying the outer block transform.
-     * @param {object} bounds Bounds accumulator.
-     * @param {object} primitive Child primitive in positioned coordinates.
-     * @param {object} transform Outer aperture transform.
-     * @param {number} pivotX Block flash X.
-     * @param {number} pivotY Block flash Y.
+     * Includes the shapes of a flash in bounds. What clears adds nothing.
+     * @param {import('./GerberFlashParts.mjs').FlashShape[]} shapes Shapes.
+     * @param {(point: { x: number, y: number }, reach: number) => void} include Includes a point and what is around it.
      * @returns {void}
      */
-    static #includeTransformedBounds(
-        bounds,
-        primitive,
-        transform,
-        pivotX,
-        pivotY
-    ) {
-        if (primitive.shape === 'macro' || primitive.shape === 'block') {
-            const localBounds = new GerberBounds()
-            GerberPrimitiveBuilder.includeBounds(localBounds, primitive)
-            const box = localBounds.toObject()
-            for (const point of [
-                { x: box.minX, y: box.minY },
-                { x: box.maxX, y: box.minY },
-                { x: box.maxX, y: box.maxY },
-                { x: box.minX, y: box.maxY }
-            ]) {
-                const transformed = GerberPrimitiveBuilder.transformPoint(
-                    {
-                        x: point.x - Number(pivotX),
-                        y: point.y - Number(pivotY)
-                    },
-                    transform,
-                    pivotX,
-                    pivotY
-                )
-                bounds.includePoint(transformed.x, transformed.y)
-            }
-            return
+    static #includeShapes(shapes, include) {
+        for (const { isClear, x, y, radius, points, shapes: inner } of shapes) {
+            if (isClear) continue
+            if (inner) GerberPrimitiveBuilder.#includeShapes(inner, include)
+            else if (points) points.forEach((point) => include(point, 0))
+            else if (radius) include({ x, y }, radius)
         }
-        const scale = Math.abs(Number(transform?.scale || 1))
-        const transformPosition = (point) =>
-            GerberPrimitiveBuilder.transformPoint(
-                {
-                    x: Number(point.x) - Number(pivotX),
-                    y: Number(point.y) - Number(pivotY)
-                },
-                transform,
-                pivotX,
-                pivotY
-            )
-        if (primitive.type === 'line' || primitive.type === 'arc') {
-            const points =
-                primitive.type === 'arc'
-                    ? GerberArcSampler.extrema(primitive)
-                    : [
-                          { x: primitive.x1, y: primitive.y1 },
-                          { x: primitive.x2, y: primitive.y2 }
-                      ]
-            const radius = (Number(primitive.width || 0) * scale) / 2
-            for (const point of points) {
-                const transformed = transformPosition(point)
-                bounds.includePoint(transformed.x, transformed.y, radius)
-            }
-            return
-        }
-        if (primitive.type === 'region') {
-            for (const point of primitive.points || []) {
-                const transformed = transformPosition(point)
-                bounds.includePoint(transformed.x, transformed.y)
-            }
-            return
-        }
-        const center = transformPosition({
-            x: primitive.x ?? pivotX,
-            y: primitive.y ?? pivotY
-        })
-        const diameter = Math.max(
-            Number(primitive.diameter || 0),
-            Number(primitive.width || 0),
-            Number(primitive.height || 0)
-        )
-        bounds.includePoint(center.x, center.y, (diameter * scale) / 2)
     }
 
     /**
@@ -432,41 +292,6 @@ export class GerberPrimitiveBuilder {
                 x * Math.sin(radians) +
                 y * Math.cos(radians)
         }
-    }
-
-    /**
-     * Rotates one macro-child point around the macro origin.
-     * @param {{ x?: number, y?: number }} point Local point.
-     * @param {unknown} rotation Rotation degrees.
-     * @returns {{ x: number, y: number }} Rotated point.
-     */
-    static #rotatePoint(point, rotation) {
-        const radians = (Number(rotation || 0) * Math.PI) / 180
-        const x = Number(point.x || 0)
-        const y = Number(point.y || 0)
-        return {
-            x: x * Math.cos(radians) - y * Math.sin(radians),
-            y: x * Math.sin(radians) + y * Math.cos(radians)
-        }
-    }
-
-    /**
-     * Expands bounds around one flash primitive.
-     * @param {object} bounds Bounds accumulator.
-     * @param {object} primitive Flash primitive.
-     * @returns {void}
-     */
-    static #includeFlashBounds(bounds, primitive) {
-        if (primitive.shape === 'rect' || primitive.shape === 'obround') {
-            bounds.includePoint(
-                primitive.x,
-                primitive.y,
-                Math.max(primitive.width, primitive.height) / 2
-            )
-            return
-        }
-
-        bounds.includePoint(primitive.x, primitive.y, primitive.diameter / 2)
     }
 
     /**

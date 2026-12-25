@@ -1,4 +1,5 @@
 import { GerberApertureMacro } from './GerberApertureMacro.mjs'
+import { GerberPrimitiveBuilder } from './GerberPrimitiveBuilder.mjs'
 
 /** Builds standard and macro aperture definitions in normalized millimeters. */
 export class GerberApertureBuilder {
@@ -16,12 +17,13 @@ export class GerberApertureBuilder {
             return {
                 shape: 'macro',
                 name: template,
-                primitives: GerberApertureMacro.expand(macro, values).map(
-                    (primitive) =>
+                primitives: GerberPrimitiveBuilder.clone(
+                    GerberApertureMacro.expand(macro, values).map((primitive) =>
                         GerberApertureBuilder.#scaleMacroPrimitive(
                             primitive,
                             unit
                         )
+                    )
                 )
             }
         }

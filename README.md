@@ -106,6 +106,11 @@ pads made of macros and over holes, draws pads of any form in 3D, and reads mill
 arcs and the plating of every tool from Excellon files. See the
 [0.4.14 release notes](docs/release-notes-v0.4.14.md).
 
+Version 0.4.15 draws every pad as the one shape that its file states: rounded pads
+without blotches, thermal pads, target marks, and pads with holes. Pads and blocks are
+mirrored, turned, and scaled at their place. See the
+[0.4.15 release notes](docs/release-notes-v0.4.15.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -136,6 +141,8 @@ interaction, and native 3D APIs remain available from
   traces and pads retain their compact canonical rows and stable identities.
 - Draws strokes and oval pads with round ends in every computed area, as the
   native renderer does.
+- Draws pads made of macros, pads with holes, and blocks as the format defines them.
+  Drawings, exports, and bounds use the same shapes.
 - Computes areas on a fixed grid with exact decisions. An area or layer that
   cannot be computed is reported and does not cost the others.
 - Computes a macro once for all of its flashes, and equal layers of an archive
@@ -215,6 +222,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.15 release notes](docs/release-notes-v0.4.15.md)
 - [0.4.14 release notes](docs/release-notes-v0.4.14.md)
 - [0.4.13 release notes](docs/release-notes-v0.4.13.md)
 - [0.4.12 release notes](docs/release-notes-v0.4.12.md)
