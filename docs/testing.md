@@ -98,7 +98,8 @@ the tarball.
 
 Excellon files state the same holes in many ways. Random files write them in short, with rows,
 relative places, and moved zero points, and have to give the same holes as every place in full.
-Repeated patterns are compared with places that are worked out by hand.
+Repeated patterns are compared with places that are worked out by hand. Files with every header
+that states digits leave out the decimal points, and have to give the same holes as with them.
 
 Scenes only list cutouts near the silkscreen. Points on random lines have to be cut wherever
 a pad or a hole lies below them. Over covered pads and vias, only the hole may be cut. The scene document has to make the same scene as the whole

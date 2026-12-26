@@ -30,6 +30,9 @@ const GROUP_CODES = new Set([39, 82, 83])
 /** Largest number of repeats that a command can state. */
 const MAX_REPEATS = 9999
 
+/** Digits before and after the decimal point, which coordinates can leave out. */
+const UNIT_DIGITS = { mm: [3, 3], inch: [2, 4] }
+
 /** Plating by the X2 tool function that states it. */
 const TOOL_PLATING = new Map([
     ['plated', true],
@@ -76,6 +79,8 @@ export class GerberDrillParser {
         return {
             unit: 'mm',
             coordinateParser: new GerberCoordinateParser(),
+            // Digits by unit, and those that a comment states for the file.
+            digits: { ...UNIT_DIGITS, file: null },
             tools: new Map(),
             currentTool: '',
             currentPlated: plated,
@@ -166,26 +171,26 @@ export class GerberDrillParser {
             return
         }
 
-        const fileFormat = /^;\s*FILE_FORMAT\s*=\s*(\d+)\s*:\s*(\d+)/iu.exec(
-            line
-        )
-        if (!fileFormat) return
+        // Written as `FILE_FORMAT=4:4` or as `FORMAT={3:3/ absolute / metric`.
+        const format =
+            /^;\s*(?:FILE_)?FORMAT\s*=\s*\{?\s*(\d+)\s*:\s*(\d+)/iu.exec(line)
+        if (!format) return
 
-        GerberDrillParser.#setCoordinateFormat(
-            state,
-            Number(fileFormat[1]),
-            Number(fileFormat[2])
-        )
+        state.digits.file = [Number(format[1]), Number(format[2])]
+        GerberDrillParser.#applyDigits(state)
     }
 
     /**
-     * Applies an Excellon unit and zero-retention line.
+     * Applies an Excellon unit line. It can also state which zeros the numbers
+     * keep, and their digits as in `METRIC,TZ,000.000`.
      * @param {string} line Unit line.
      * @param {object} state Parser state.
      * @returns {void}
      */
     static #applyUnitLine(line, state) {
         const unit = /^INCH\b/iu.test(line) ? 'inch' : 'mm'
+        const digits = /,\s*(0+)\.(0+)\b/u.exec(line)
+        if (digits) state.digits[unit] = [digits[1].length, digits[2].length]
         GerberDrillParser.#setUnit(state, unit)
 
         // Excellon LZ/TZ names identify retained zeroes, not suppressed zeroes.
@@ -207,27 +212,21 @@ export class GerberDrillParser {
     static #setUnit(state, unit) {
         state.unit = unit
         state.coordinateParser.unit = unit
+        GerberDrillParser.#applyDigits(state)
     }
 
     /**
-     * Updates the parser coordinate precision.
+     * Applies the digits of coordinates without a decimal point. A comment about
+     * them counts for the whole file, all others for their unit.
      * @param {object} state Parser state.
-     * @param {number} integerDigits Integer digit count.
-     * @param {number} decimalDigits Decimal digit count.
      * @returns {void}
      */
-    static #setCoordinateFormat(state, integerDigits, decimalDigits) {
-        if (
-            !Number.isFinite(integerDigits) ||
-            !Number.isFinite(decimalDigits)
-        ) {
-            return
-        }
-
-        state.coordinateParser.xInteger = integerDigits
-        state.coordinateParser.yInteger = integerDigits
-        state.coordinateParser.xDecimal = decimalDigits
-        state.coordinateParser.yDecimal = decimalDigits
+    static #applyDigits({ coordinateParser, digits, unit }) {
+        const [integerDigits, decimalDigits] = digits.file || digits[unit]
+        coordinateParser.xInteger = integerDigits
+        coordinateParser.yInteger = integerDigits
+        coordinateParser.xDecimal = decimalDigits
+        coordinateParser.yDecimal = decimalDigits
     }
 
     /**

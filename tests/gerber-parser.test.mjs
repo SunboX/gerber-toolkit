@@ -298,8 +298,8 @@ test('GerberParser parses Excellon drill tools and hits', () => {
     assert.equal(document.pcb.fabrication.layers[0].role, 'plated-drill')
     assert.equal(document.pcb.fabrication.layers[0].drills.length, 1)
     assert.deepEqual(document.pcb.fabrication.layers[0].drills[0], {
-        x: 5,
-        y: 6,
+        x: 50,
+        y: 60,
         diameter: 0.6,
         plated: true,
         tool: 'T01'

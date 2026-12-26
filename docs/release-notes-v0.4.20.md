@@ -1,9 +1,20 @@
 # gerber-toolkit 0.4.20
 
-Version 0.4.20 reads the rare commands of Excellon drill files. Until now, some of them lost holes,
-and others became holes that no file states.
+Version 0.4.20 reads the rare commands of Excellon drill files, and metric files whose numbers
+leave out the decimal point. Until now, some commands lost holes, others became holes that no file
+states, and all holes of such metric files were at wrong places.
 
-## Drill files
+## Numbers without a decimal point
+
+- `X12500` in a file with `METRIC,TZ` is 12.5 mm. Until now, it was 1.25 mm: metric files have
+  three decimals unless they state others, and the reader took four. Files in inches, files with
+  decimal points, and files that state `;FILE_FORMAT` were right before.
+- The digits behind the unit count, as in `METRIC,TZ,000.000`, `METRIC,LZ,0000.00`, and
+  `INCH,TZ,00.0000`. So do those of the comment that KiCad writes, such as
+  `; FORMAT={3:3/ absolute / metric / keep zeros}`.
+- `M71` and `M72` change the digits together with the unit.
+
+## Commands
 
 - `R5X2.54` drills five more holes in a row, each one step behind the last. Until now, it became
   one hole at a wrong place.
@@ -25,14 +36,17 @@ and others became holes that no file states.
 ## Compatibility
 
 - Entrypoints, options, and return shapes are unchanged.
-- Drill files without these commands have the same holes and slots as before. The coordinates of
-  `G85` slots in inches now have six decimals, like those of all other holes.
+- Other drill files have the same holes and slots as before. The coordinates of `G85` slots in
+  inches now have six decimals, like those of all other holes.
 - The `diagnostics` of a drill layer were always empty. Now they can hold a warning.
 
 ## Verification
 
 - Random files write holes, rows, and slots in short and in full, and both have to give the same
   holes.
-- Drill files that KiCad writes in all of its number formats give the same holes as before.
+- The drill files that KiCad writes of 20 boards give the same holes in all eight of its number
+  formats.
+- Two checksums of the benchmark are new, because its input holds a metric drill file without
+  decimal points. Apart from the places of its holes, the results are the same as before.
 - Release gates include the complete package suite, formatter check, feature preservation
   audit, benchmark contract, and npm package dry run.

@@ -450,11 +450,20 @@ test('Gerber benchmark rows freeze every case input and exact projection output'
         (row) => row.id === 'archive-parse-projection'
     )
     assert.equal(projection.structuralChecksum, EXPECTED_PROJECTION_CHECKSUM)
+
+    // The frozen version read the metric drill file of the input, which leaves
+    // out decimal points, with four decimals instead of three. All else is the
+    // same as then.
+    const rows = await cases
+        .find((row) => row.id === 'archive-parse-projection')
+        .run()
     assert.equal(
         GerberLegacyProjectionBenchmarkAdapter.structuralChecksum(
-            await cases
-                .find((row) => row.id === 'archive-parse-projection')
-                .run()
+            rows.map((row) =>
+                row.type === 'pcb_hole'
+                    ? { ...row, x: row.x / 10, y: row.y / 10 }
+                    : row
+            )
         ),
         EXPECTED_PROJECTION_CHECKSUM
     )

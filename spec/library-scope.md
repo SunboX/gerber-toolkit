@@ -13,6 +13,7 @@ extensions.
 - Drill hits, routed slots, and routed arcs, from files in the Excellon and the Gerber
   format, with the plating of every tool.
 - Rows, repeated patterns, and milled circles of Excellon files as the holes that they make.
+- Excellon numbers with and without a decimal point, by the digits that the file states.
 - Bare copper by the exact openings of the solder-mask files.
 - Arcs along the way that a file states, in drawings, clicks, scenes, and areas.
 - `{ name, data }` project entries and bounded ZIP expansion, one archive level

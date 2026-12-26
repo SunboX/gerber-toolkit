@@ -289,10 +289,10 @@ test('GerberParser parses Excellon slots as drill routes', () => {
     assert.equal(layer.drills.length, 2)
     assert.deepEqual(layer.drills[1], {
         type: 'slot',
-        x1: 1,
-        y1: 1,
-        x2: 3,
-        y2: 1,
+        x1: 10,
+        y1: 10,
+        x2: 30,
+        y2: 10,
         diameter: 0.6,
         plated: true,
         tool: 'T01'
@@ -354,8 +354,8 @@ test('GerberParser parses inline-start and prior-point G85 slots', () => {
     assert.deepEqual(
         slots.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })),
         [
-            { x1: 0, y1: 0, x2: 2, y2: 2 },
-            { x1: 3, y1: 3, x2: 5, y2: 3 }
+            { x1: 0, y1: 0, x2: 20, y2: 20 },
+            { x1: 30, y1: 30, x2: 50, y2: 30 }
         ]
     )
 })

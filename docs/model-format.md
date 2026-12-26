@@ -213,6 +213,9 @@ or in the Gerber format. The content decides about the format, not the name.
 | Slot       | `type: 'slot'`, `x1`, `y1`, `x2`, `y2`, `diameter`, `plated` |
 
 - Holes of Excellon files also name their `tool`. Gerber files do not name one.
+- Numbers of Excellon files can leave out the decimal point. Their digits stand in a comment
+  (`;FILE_FORMAT=4:4`, or `; FORMAT={3:3/` as KiCad writes it), else behind the unit
+  (`METRIC,TZ,000.000`). Without either they are 3:3 in millimeters and 2:4 in inches.
 - Excellon files mill ways with `G01`, `G02`, and `G03`. A straight way is a slot, and an
   arc is a row of slots.
 - Rows (`R`), relative places (`G91`), moved zero points (`G93`), and repeated patterns (`M25`,

@@ -126,7 +126,8 @@ Version 0.4.19 keeps the silkscreen of 3D scenes whole over pads and vias below 
 See the [0.4.19 release notes](docs/release-notes-v0.4.19.md).
 
 Version 0.4.20 reads the rare commands of Excellon files: rows of holes, moved zero points,
-relative places, milled circles, and repeated patterns. See the
+relative places, milled circles, and repeated patterns. Metric files whose numbers leave out the
+decimal point have their holes at the right places. See the
 [0.4.20 release notes](docs/release-notes-v0.4.20.md).
 
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,

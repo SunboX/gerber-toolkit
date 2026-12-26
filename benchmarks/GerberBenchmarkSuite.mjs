@@ -11,7 +11,7 @@ import { GerberBenchmarkWorkloads } from './GerberBenchmarkWorkloads.mjs'
 const STRUCTURAL_CHECKSUMS = Object.freeze({
     archive: '51d74710d2699af3982f923c94c91a34146d9eca3f9cb08543987f71c616290a',
     currentArchive:
-        '8ede57443600338ed9e47ea1672d98bd661ce57750211442b625127253510eb0',
+        '1a68a73604fffdf1dae01c4bc0dd2f71b640b8454b90775839c8b4c70a17bd81',
     hitTest: '4909cfcf2ba7e1060cada21b0932da63914e7d1f5be463c9df33b68533587b08',
     currentHitTest:
         '1c5eacc1903dbc06018c8128020c492e8d37e2dfef9e7c9402c85a6ccc81ec4e',
@@ -22,7 +22,7 @@ const STRUCTURAL_CHECKSUMS = Object.freeze({
     baselineClone:
         'e05b9b3e9a29eb3b0bd40d4c3a42f805779eea699f6555fc708450df38f18acf',
     currentClone:
-        '00de99d2b40a03a37926fa2507a775436d137f6fe9e4abc7b283575b5566e040',
+        '2fc3526d103c11e7b62795ebd0bbd21d927c9e33d149d4022bbdd9cffc8bec38',
     baselineSmallParse:
         '93c6eea8c928ebb92e72a03237866c5dac70a36ad2d341c7db948a450b2ce5f6',
     currentSmallParse:
