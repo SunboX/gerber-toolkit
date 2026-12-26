@@ -1,3 +1,5 @@
+import { GerberScene3dRounding } from './GerberScene3dRounding.mjs'
+
 /**
  * Maps Gerber fabrication-space geometry into the shared 3D board space.
  */
@@ -158,6 +160,6 @@ export class GerberScene3dCoordinateMapper {
      * @returns {number}
      */
     static #roundMil(value) {
-        return Number(value.toFixed(6))
+        return GerberScene3dRounding.round(value)
     }
 }

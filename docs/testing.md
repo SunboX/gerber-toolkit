@@ -79,6 +79,12 @@ Clear shapes of scenes are tested with random layers of flashes, lines, arcs, ar
 blocks. At random points, a scene has to be dark where the last shape of the file that covers
 the point is dark. Both ways of cutting have to agree with this rule.
 
+Holes in drawn copper are tested with strokes, arcs, dots, and pads painted with many narrow
+strokes. At places all over both sides, a scene has to show copper where a shape of the file lies
+outside of the holes, and no stroke may lie over a hole. Drawn pads are also compared with flashed
+pads of the same size. The helpers that invent the copper and read the scene do not use the tested
+code.
+
 `npm run benchmark` compares production canonical parsing, project loading,
 interaction lookup, rendering, and cloning workloads against the immutable
 0.1.21 baseline. It enforces both relative regression limits and absolute time
@@ -89,7 +95,7 @@ Tests use synthetic Gerber, Excellon, and ZIP payloads generated in code.
 Production fabrication packages and source-derived fixture names must not be
 committed.
 
-The published runtime is held below a 940 kB unpacked package envelope. That
+The published runtime is held below a 970 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
 130 kB of source, the browser-safe ordered polygon compositor, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, development

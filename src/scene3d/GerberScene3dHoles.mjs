@@ -9,12 +9,15 @@ import { GerberScene3dLayerClassifier } from './GerberScene3dLayerClassifier.mjs
  * @property {number | null} slotLength Full length of a slot in millimeters.
  * @property {number} rotationDeg Turn of a slot in degrees.
  * @property {boolean} plated Whether the hole is plated.
+ * @property {number} padSize Largest size in millimeters of the pad that has taken the hole, or 0 without one.
  */
 
 /** Holds the holes of a scene and hands each of them to one pad. */
 export class GerberScene3dHoles {
     /** @type {Set<Hole>} Holes without a pad. */
     #free
+    /** @type {Hole[]} */
+    #all
     #index
 
     /**
@@ -26,19 +29,29 @@ export class GerberScene3dHoles {
             .flatMap((layer) => layer.drills || [])
             .map(GerberScene3dHoles.#hole)
             .filter(Boolean)
+        this.#all = holes
         this.#free = new Set(holes)
         this.#index = new GerberDrillIndex(holes)
+    }
+
+    /** @returns {Hole[]} All holes, with or without a pad. */
+    get all() {
+        return this.#all
     }
 
     /**
      * Takes the hole at a flash.
      * @param {number} x X in millimeters.
      * @param {number} y Y in millimeters.
+     * @param {number} size Largest size of the flash in millimeters.
      * @returns {Hole | null}
      */
-    take(x, y) {
+    take(x, y, size) {
         const hole = this.#index.at(x, y, (entry) => this.#free.has(entry))
-        this.#free.delete(hole)
+        if (hole) {
+            this.#free.delete(hole)
+            hole.padSize = size
+        }
         return hole
     }
 
@@ -69,7 +82,8 @@ export class GerberScene3dHoles {
             diameter,
             slotLength: isSlot ? Math.hypot(x2 - x1, y2 - y1) + diameter : null,
             rotationDeg: (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI,
-            plated: drill.plated !== false
+            plated: drill.plated !== false,
+            padSize: 0
         }
     }
 }

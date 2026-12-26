@@ -94,7 +94,7 @@ export class GerberScene3dDarkShapes {
      */
     static image(placed) {
         return GerberScene3dDarkShapes.#imaged(placed).image.filter(
-            GerberScene3dDarkShapes.#isVisible
+            GerberScene3dDarkShapes.isVisible
         )
     }
 
@@ -123,8 +123,8 @@ export class GerberScene3dDarkShapes {
                   [],
                   reached.flatMap(({ image }) => image)
               )
-        return inside.some(GerberScene3dDarkShapes.#isVisible)
-            ? outside.filter(GerberScene3dDarkShapes.#isVisible)
+        return inside.some(GerberScene3dDarkShapes.isVisible)
+            ? outside.filter(GerberScene3dDarkShapes.isVisible)
             : null
     }
 
@@ -235,7 +235,17 @@ export class GerberScene3dDarkShapes {
      * @param {number[][][]} polygon Polygon.
      * @returns {boolean}
      */
-    static #isVisible(polygon) {
+    static isVisible(polygon) {
+        return GerberScene3dDarkShapes.isWider(polygon, STRIP)
+    }
+
+    /**
+     * Tells whether a polygon is wider than a strip.
+     * @param {number[][][]} polygon Polygon.
+     * @param {number} width Width of the strip in millimeters.
+     * @returns {boolean}
+     */
+    static isWider(polygon, width) {
         let area = 0
         let length = 0
         polygon.forEach((ring, index) => {
@@ -249,6 +259,6 @@ export class GerberScene3dDarkShapes {
             // The first ring is the outline, the others are holes.
             area += ((index ? -1 : 1) * Math.abs(doubled)) / 2
         })
-        return 2 * area > STRIP * length
+        return 2 * area > width * length
     }
 }

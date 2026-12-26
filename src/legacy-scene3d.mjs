@@ -5,10 +5,13 @@ import { GerberScene3dArcGeometry } from './scene3d/GerberScene3dArcGeometry.mjs
 import { GerberScene3dDarkShapes } from './scene3d/GerberScene3dDarkShapes.mjs'
 import { GerberScene3dSilkscreenCutoutBuilder } from './scene3d/GerberScene3dSilkscreenCutoutBuilder.mjs'
 import { GerberScene3dDrillGeometryBuilder } from './scene3d/GerberScene3dDrillGeometryBuilder.mjs'
+import { GerberScene3dDrilledStrokes } from './scene3d/GerberScene3dDrilledStrokes.mjs'
+import { GerberScene3dHoleCopper } from './scene3d/GerberScene3dHoleCopper.mjs'
 import { GerberScene3dHoles } from './scene3d/GerberScene3dHoles.mjs'
 import { GerberScene3dOutlineContourResolver } from './scene3d/GerberScene3dOutlineContourResolver.mjs'
 import { GerberScene3dPadBuilder } from './scene3d/GerberScene3dPadBuilder.mjs'
 import { GerberScene3dPadOutlines } from './scene3d/GerberScene3dPadOutlines.mjs'
+import { GerberScene3dRounding } from './scene3d/GerberScene3dRounding.mjs'
 import { GerberScene3dSilkscreenShapes } from './scene3d/GerberScene3dSilkscreenShapes.mjs'
 export { PcbScene3dModelRegistry } from './scene3d/PcbScene3dModelRegistry.mjs'
 
@@ -255,28 +258,51 @@ export class PcbScene3dBuilder {
             }
         }
 
-        for (const layer of layers || []) {
-            if (GerberScene3dLayerClassifier.isCopperLayer(layer)) {
-                PcbScene3dBuilder.#appendCopperLayer(detail, layer, {
-                    side: GerberScene3dLayerClassifier.layerSide(layer),
-                    holes,
-                    outlines,
-                    mask,
-                    board
-                })
-                continue
-            }
+        const copper = (layers || [])
+            .filter(GerberScene3dLayerClassifier.isCopperLayer)
+            .map((layer) => {
+                const shapes = GerberScene3dDarkShapes.of(layer.primitives)
+                return {
+                    layer,
+                    shapes,
+                    holeCopper: new GerberScene3dHoleCopper(shapes),
+                    context: {
+                        side: GerberScene3dLayerClassifier.layerSide(layer),
+                        holes,
+                        outlines,
+                        mask,
+                        board
+                    }
+                }
+            })
+        for (const { shapes, context } of copper) {
+            PcbScene3dBuilder.#appendPads(detail, shapes, context)
+        }
+        const holeCopper = copper.map((entry) => entry.holeCopper)
+        detail.pads.push(
+            ...holes
+                .rest()
+                .map((hole) =>
+                    GerberScene3dPadBuilder.fromHole(hole, board, holeCopper)
+                )
+        )
 
+        // All pads have their holes now, which decide how a stroke ends.
+        const strokes = new GerberScene3dDrilledStrokes(holes.all)
+        const rings = new Map()
+        for (const { layer, shapes, holeCopper, context } of copper) {
+            for (const entry of strokes.of(shapes, holeCopper)) {
+                PcbScene3dBuilder.#appendCopperShape(detail, entry, layer, {
+                    ...context,
+                    rings
+                })
+            }
+        }
+        for (const layer of layers || []) {
             if (GerberScene3dLayerClassifier.isSilkscreenLayer(layer)) {
                 PcbScene3dBuilder.#appendSilkscreenLayer(detail, layer, board)
             }
         }
-
-        detail.pads.push(
-            ...holes
-                .rest()
-                .map((hole) => GerberScene3dPadBuilder.fromHole(hole, board))
-        )
         GerberScene3dDrillGeometryBuilder.apply(detail, (hole, side) =>
             PcbScene3dBuilder.#isTented(hole, side, mask, board)
         )
@@ -303,30 +329,16 @@ export class PcbScene3dBuilder {
     }
 
     /**
-     * Appends the copper of one layer.
+     * Appends the pads of one copper layer.
      * @param {object} detail Scene detail accumulator.
-     * @param {object} layer Source layer.
+     * @param {import('./scene3d/GerberScene3dDarkShapes.mjs').DarkShape[]} shapes Dark shapes of the layer.
      * @param {{ side: 'top' | 'bottom' | 'both', holes: GerberScene3dHoles, outlines: GerberScene3dPadOutlines, mask: GerberMaskOpeningClassifier, board: object }} context Data that all shapes of the layer share.
      * @returns {void}
      */
-    static #appendCopperLayer(detail, layer, context) {
-        for (const entry of GerberScene3dDarkShapes.of(layer.primitives)) {
-            PcbScene3dBuilder.#appendCopperShape(detail, entry, layer, context)
-        }
-    }
-
-    /**
-     * Appends one copper shape to the matching detail collection. A track of
-     * which clear shapes have cut something off is an area.
-     * @param {object} detail Scene detail accumulator.
-     * @param {import('./scene3d/GerberScene3dDarkShapes.mjs').DarkShape} entry Dark shape.
-     * @param {object} layer Source layer.
-     * @param {{ side: 'top' | 'bottom' | 'both', holes: GerberScene3dHoles, outlines: GerberScene3dPadOutlines, mask: GerberMaskOpeningClassifier, board: object }} context Data that all shapes of the layer share.
-     * @returns {void}
-     */
-    static #appendCopperShape(detail, { shape, placed, rest }, layer, context) {
-        const { side, mask, board } = context
-        if (placed?.type === 'flash') {
+    static #appendPads(detail, shapes, context) {
+        const { side, mask } = context
+        for (const { shape, placed, rest } of shapes) {
+            if (placed?.type !== 'flash') continue
             const pad = GerberScene3dPadBuilder.fromFlash(placed, context, rest)
             if (pad) {
                 detail.pads.push({
@@ -334,8 +346,25 @@ export class PcbScene3dBuilder {
                     ...PcbScene3dBuilder.#maskFields(shape, rest, side, mask)
                 })
             }
-            return
         }
+    }
+
+    /**
+     * Appends one stroke or region to the matching detail collection. A stroke
+     * of which clear shapes have cut something off is an area.
+     * @param {object} detail Scene detail accumulator.
+     * @param {import('./scene3d/GerberScene3dDrilledStrokes.mjs').DrilledShape} entry Dark shape. Pads are left out.
+     * @param {object} layer Source layer.
+     * @param {{ side: 'top' | 'bottom' | 'both', mask: GerberMaskOpeningClassifier, board: object, rings: Map<object, object[]> }} context Data that all shapes share, and the outlines of the holes that were needed so far.
+     * @returns {void}
+     */
+    static #appendCopperShape(
+        detail,
+        { shape, placed, rest, holes },
+        layer,
+        { side, mask, board, rings }
+    ) {
+        if (placed?.type === 'flash') return
 
         if (rest) {
             for (const polygon of rest) {
@@ -353,15 +382,20 @@ export class PcbScene3dBuilder {
         const opening = mask.isBare(shape, side)
             ? { solderMaskOpening: true }
             : {}
+        const drilled = holes
+            ? { holes: PcbScene3dBuilder.#mapHoles(holes, rings, board) }
+            : {}
         if (placed?.type === 'line') {
             detail.tracks.push({
                 ...PcbScene3dBuilder.#mapTrack(placed, layer, board),
-                ...opening
+                ...opening,
+                ...drilled
             })
         } else if (placed?.type === 'arc') {
             detail.arcs.push({
                 ...PcbScene3dBuilder.#mapCopperArc(placed, layer, board),
-                ...opening
+                ...opening,
+                ...drilled
             })
         } else if (placed?.type === 'region') {
             detail.polygons.push({
@@ -609,15 +643,46 @@ export class PcbScene3dBuilder {
      * @returns {object}
      */
     static #mapPolygon(polygon, layer, board) {
-        const [region, ...cutouts] = polygon.map((ring) =>
-            PcbScene3dBuilder.#mapRegion(
-                { points: ring.map(([x, y]) => ({ x, y })) },
-                layer,
+        const [points, ...holes] = polygon.map((ring) =>
+            PcbScene3dBuilder.#mapRing(ring, board)
+        )
+        return {
+            ...PcbScene3dBuilder.#mapRegion({}, layer, board),
+            points,
+            ...(holes.length ? { holes } : {})
+        }
+    }
+
+    /**
+     * Maps the outlines of holes. Strokes at the same hole share its outline.
+     * @param {import('./scene3d/GerberScene3dDrillShape.mjs').GerberScene3dDrillShape[]} holes Holes.
+     * @param {Map<object, object[]>} rings Outlines that were needed so far.
+     * @param {object} board Board metadata.
+     * @returns {{ x: number, y: number }[][]}
+     */
+    static #mapHoles(holes, rings, board) {
+        return holes.map((hole) => {
+            if (!rings.has(hole)) {
+                rings.set(hole, PcbScene3dBuilder.#mapRing(hole.ring(), board))
+            }
+            return rings.get(hole)
+        })
+    }
+
+    /**
+     * Maps one ring into scene board coordinates.
+     * @param {number[][]} ring Closed ring in mm.
+     * @param {object} board Board metadata.
+     * @returns {{ x: number, y: number }[]}
+     */
+    static #mapRing(ring, board) {
+        return ring.map(([x, y]) => ({
+            x: PcbScene3dBuilder.#mmToMil(x),
+            y: GerberScene3dCoordinateMapper.y(
+                PcbScene3dBuilder.#mmToMil(y),
                 board
             )
-        )
-        const holes = cutouts.map((cutout) => cutout.points)
-        return holes.length ? { ...region, holes } : region
+        }))
     }
 
     /**
@@ -635,7 +700,7 @@ export class PcbScene3dBuilder {
      * @returns {number}
      */
     static #roundMil(value) {
-        return Number(Number(value || 0).toFixed(6))
+        return GerberScene3dRounding.round(Number(value || 0))
     }
 }
 

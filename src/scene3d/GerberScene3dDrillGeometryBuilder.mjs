@@ -1,4 +1,5 @@
 import { GerberBoundsIndex } from '../core/gerber/GerberBoundsIndex.mjs'
+import { GerberScene3dRounding } from './GerberScene3dRounding.mjs'
 
 const DEFAULT_BARREL_WALL_MIL = 2.4
 const BARREL_WALL_FRACTION = 0.09
@@ -28,6 +29,72 @@ export class GerberScene3dDrillGeometryBuilder {
             detail.pads,
             isTented
         )
+    }
+
+    /**
+     * Resolves the normalized segment interval removed by a drill.
+     * @param {object} track Copper track in scene units.
+     * @param {{ x: number, y: number, diameter: number, slotLength: number | null, hasCopperAnnulus: boolean }} drillSpec
+     * Drill aperture in scene units.
+     * @returns {{ start: number, end: number } | null}
+     */
+    static trackGap(track, drillSpec) {
+        const start = {
+            x: Number(track?.x1 || 0),
+            y: Number(track?.y1 || 0)
+        }
+        const end = {
+            x: Number(track?.x2 || 0),
+            y: Number(track?.y2 || 0)
+        }
+        const dx = end.x - start.x
+        const dy = end.y - start.y
+        const length = Math.hypot(dx, dy)
+        if (length <= MIN_SEGMENT_LENGTH_MIL) {
+            return null
+        }
+
+        const projection =
+            ((Number(drillSpec.x) - start.x) * dx +
+                (Number(drillSpec.y) - start.y) * dy) /
+            (length * length)
+        const projectionPoint = {
+            x: start.x + dx * projection,
+            y: start.y + dy * projection
+        }
+        const perpendicularDistance = Math.hypot(
+            Number(drillSpec.x) - projectionPoint.x,
+            Number(drillSpec.y) - projectionPoint.y
+        )
+        const cutRadius =
+            GerberScene3dDrillGeometryBuilder.#trackDrillCutRadius(
+                track,
+                drillSpec
+            )
+
+        if (perpendicularDistance > cutRadius) {
+            return null
+        }
+
+        const halfLength =
+            Math.sqrt(
+                Math.max(
+                    cutRadius * cutRadius -
+                        perpendicularDistance * perpendicularDistance,
+                    0
+                )
+            ) / length
+        const intervalStart = Math.max(0, projection - halfLength)
+        const intervalEnd = Math.min(1, projection + halfLength)
+
+        if (intervalEnd - intervalStart <= MIN_SEGMENT_LENGTH_MIL) {
+            return null
+        }
+
+        return {
+            start: intervalStart,
+            end: intervalEnd
+        }
     }
 
     /**
@@ -97,7 +164,8 @@ export class GerberScene3dDrillGeometryBuilder {
     }
 
     /**
-     * Splits copper tracks where physical drill apertures remove copper.
+     * Splits copper tracks where physical drill apertures remove copper. A
+     * track that names its holes stays whole.
      * @param {object[] | undefined} tracks Copper tracks.
      * @param {{ x: number, y: number, diameter: number, slotLength: number | null, hasCopperAnnulus: boolean }[]} drillSpecs
      * Drill apertures.
@@ -115,6 +183,12 @@ export class GerberScene3dDrillGeometryBuilder {
             }))
         )
         return (tracks || []).flatMap((track) => {
+            // A gap in these tracks would take copper that nothing replaces.
+            if (track.holes) {
+                const { holes, ...whole } = track
+                return [holes.length ? track : whole]
+            }
+
             const near = index.near(
                 GerberScene3dDrillGeometryBuilder.#boundsAround(
                     [Number(track?.x1 || 0), Number(track?.x2 || 0)],
@@ -166,10 +240,7 @@ export class GerberScene3dDrillGeometryBuilder {
     static #splitTrack(track, drillSpecs) {
         const intervals = drillSpecs
             .map((drillSpec) =>
-                GerberScene3dDrillGeometryBuilder.#trackDrillInterval(
-                    track,
-                    drillSpec
-                )
+                GerberScene3dDrillGeometryBuilder.trackGap(track, drillSpec)
             )
             .filter(Boolean)
             .sort((a, b) => a.start - b.start)
@@ -201,72 +272,6 @@ export class GerberScene3dDrillGeometryBuilder {
         )
 
         return segments
-    }
-
-    /**
-     * Resolves the normalized segment interval removed by a drill.
-     * @param {object} track Copper track.
-     * @param {{ x: number, y: number, diameter: number, slotLength: number | null, hasCopperAnnulus: boolean }} drillSpec
-     * Drill aperture.
-     * @returns {{ start: number, end: number } | null}
-     */
-    static #trackDrillInterval(track, drillSpec) {
-        const start = {
-            x: Number(track?.x1 || 0),
-            y: Number(track?.y1 || 0)
-        }
-        const end = {
-            x: Number(track?.x2 || 0),
-            y: Number(track?.y2 || 0)
-        }
-        const dx = end.x - start.x
-        const dy = end.y - start.y
-        const length = Math.hypot(dx, dy)
-        if (length <= MIN_SEGMENT_LENGTH_MIL) {
-            return null
-        }
-
-        const projection =
-            ((Number(drillSpec.x) - start.x) * dx +
-                (Number(drillSpec.y) - start.y) * dy) /
-            (length * length)
-        const projectionPoint = {
-            x: start.x + dx * projection,
-            y: start.y + dy * projection
-        }
-        const perpendicularDistance = Math.hypot(
-            Number(drillSpec.x) - projectionPoint.x,
-            Number(drillSpec.y) - projectionPoint.y
-        )
-        const cutRadius =
-            GerberScene3dDrillGeometryBuilder.#trackDrillCutRadius(
-                track,
-                drillSpec
-            )
-
-        if (perpendicularDistance > cutRadius) {
-            return null
-        }
-
-        const halfLength =
-            Math.sqrt(
-                Math.max(
-                    cutRadius * cutRadius -
-                        perpendicularDistance * perpendicularDistance,
-                    0
-                )
-            ) / length
-        const intervalStart = Math.max(0, projection - halfLength)
-        const intervalEnd = Math.min(1, projection + halfLength)
-
-        if (intervalEnd - intervalStart <= MIN_SEGMENT_LENGTH_MIL) {
-            return null
-        }
-
-        return {
-            start: intervalStart,
-            end: intervalEnd
-        }
     }
 
     /**
@@ -547,6 +552,6 @@ export class GerberScene3dDrillGeometryBuilder {
      * @returns {number}
      */
     static #roundMil(value) {
-        return Number(Number(value || 0).toFixed(6))
+        return GerberScene3dRounding.round(Number(value || 0))
     }
 }

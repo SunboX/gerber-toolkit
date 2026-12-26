@@ -145,6 +145,25 @@ A clear shape of a file cuts everything that comes before it in its layer:
 - On the silkscreen, pieces are in `fills`. Those of a line or an arc state
   `isStroke: true`, so that a viewer can draw them as wide as whole ones.
 
+A hole takes copper away from the strokes that it meets:
+
+- A track that runs into a pad ends flat in front of the hole (`capStartRound`, `capEndRound`),
+  because the pad is the copper around it.
+- A track or an arc that is itself the copper around a hole stays whole and names the hole in
+  `holes`, a list of closed rings like those of `polygons`. Pads that a file draws with a round pen
+  are such strokes. So are arcs and dots that would cover a hole. A viewer has to cut these holes
+  out. All strokes at one hole share its ring, so copy it before you change it.
+- A track that is narrower than a round hole without copper around it keeps half of its width away
+  from the hole.
+- Rows of `polygons` that clear shapes have left of a stroke are without the holes already.
+
+The wall of a plated hole is copper, too:
+
+- Every plated round hole has a barrel among the `vias` (`barrelOnly: true`).
+- A plated slot that lies in strokes or areas has a pad without sizes. This pad states
+  `barrelOnly: true`.
+- The pad of any other slot tells by its sizes that there is copper around the slot.
+
 Round and oval flashes of the silkscreen are `tracks`, a dot is one without a length. Other
 flashes are `fills`.
 

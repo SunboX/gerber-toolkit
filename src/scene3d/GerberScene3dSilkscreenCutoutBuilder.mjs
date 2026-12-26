@@ -1,3 +1,4 @@
+import { GerberScene3dRounding } from './GerberScene3dRounding.mjs'
 import { GerberScene3dSilkscreenReach } from './GerberScene3dSilkscreenReach.mjs'
 
 const PAD_SHAPE_CIRCLE = 1
@@ -586,6 +587,6 @@ export class GerberScene3dSilkscreenCutoutBuilder {
      * @returns {number}
      */
     static #roundMil(value) {
-        return Number(Number(value || 0).toFixed(6))
+        return GerberScene3dRounding.round(Number(value || 0))
     }
 }

@@ -1,5 +1,7 @@
 import { GerberScene3dCoordinateMapper } from './GerberScene3dCoordinateMapper.mjs'
+import { GerberScene3dDrillShape } from './GerberScene3dDrillShape.mjs'
 import { GerberScene3dPadOutlines } from './GerberScene3dPadOutlines.mjs'
+import { GerberScene3dRounding } from './GerberScene3dRounding.mjs'
 
 const MILS_PER_MM = 1000 / 25.4
 const SHAPE_CIRCLE = 1
@@ -32,7 +34,11 @@ export class GerberScene3dPadBuilder {
             )
         if (!(shape?.width > 0 && shape.height > 0)) return null
 
-        const hole = holes.take(primitive.x, primitive.y)
+        const hole = holes.take(
+            primitive.x,
+            primitive.y,
+            Math.max(shape.width, shape.height)
+        )
         const mil = GerberScene3dPadBuilder.#mil
         const width = mil(shape.width)
         const height = mil(shape.height)
@@ -58,9 +64,10 @@ export class GerberScene3dPadBuilder {
      * Builds a pad without copper for a hole that lies beside all flashes.
      * @param {import('./GerberScene3dHoles.mjs').Hole} hole Hole.
      * @param {object} board Board metadata.
+     * @param {import('./GerberScene3dHoleCopper.mjs').GerberScene3dHoleCopper[]} copper Copper of all layers.
      * @returns {object}
      */
-    static fromHole(hole, board) {
+    static fromHole(hole, board, copper) {
         return {
             ...GerberScene3dPadBuilder.#place(hole, [0, 0], board),
             rotation: 0,
@@ -69,8 +76,33 @@ export class GerberScene3dPadBuilder {
             hasTopSolderMaskOpening: false,
             hasBottomSolderMaskOpening: false,
             isPlated: hole.plated,
-            ...GerberScene3dPadBuilder.#holeFields(hole, [0, 0])
+            ...GerberScene3dPadBuilder.#holeFields(hole, [0, 0]),
+            ...(GerberScene3dPadBuilder.#isBarrel(hole, copper)
+                ? { barrelOnly: true }
+                : {})
         }
+    }
+
+    /**
+     * Tells whether a slot without a pad has a plated wall, because it lies in
+     * drawn copper. Every plated round hole gets a barrel among the vias.
+     * @param {import('./GerberScene3dHoles.mjs').Hole} hole Hole.
+     * @param {import('./GerberScene3dHoleCopper.mjs').GerberScene3dHoleCopper[]} copper Copper of all layers.
+     * @returns {boolean}
+     */
+    static #isBarrel(hole, copper) {
+        if (!hole.plated || !GerberScene3dPadBuilder.#isSlot(hole)) return false
+        const shape = new GerberScene3dDrillShape(hole)
+        return copper.some((layer) => layer.surrounds(shape))
+    }
+
+    /**
+     * Tells whether a hole is longer than wide.
+     * @param {import('./GerberScene3dHoles.mjs').Hole} hole Hole.
+     * @returns {boolean}
+     */
+    static #isSlot({ slotLength, diameter }) {
+        return slotLength > diameter
     }
 
     /**
@@ -157,10 +189,11 @@ export class GerberScene3dPadBuilder {
      */
     static #holeFields(hole, [offsetX, offsetY]) {
         const mil = GerberScene3dPadBuilder.#mil
-        const isSlot = hole.slotLength > hole.diameter
         return {
             holeDiameter: mil(hole.diameter),
-            holeShape: isSlot ? HOLE_SHAPE_SLOT : null,
+            holeShape: GerberScene3dPadBuilder.#isSlot(hole)
+                ? HOLE_SHAPE_SLOT
+                : null,
             holeSlotLength: hole.slotLength ? mil(hole.slotLength) : null,
             holeRotation: GerberScene3dCoordinateMapper.rotation(
                 hole.rotationDeg
@@ -177,6 +210,6 @@ export class GerberScene3dPadBuilder {
      * @returns {number}
      */
     static #mil(value) {
-        return Number((Number(value || 0) * MILS_PER_MM).toFixed(6))
+        return GerberScene3dRounding.round(Number(value || 0) * MILS_PER_MM)
     }
 }
