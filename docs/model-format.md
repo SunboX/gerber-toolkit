@@ -149,7 +149,8 @@ Round and oval flashes of the silkscreen are `tracks`, a dot is one without a le
 flashes are `fills`.
 
 The pads and holes in `drillCutouts` are those that the silkscreen of the side comes near.
-All others would cut nothing.
+All others would cut nothing. Silkscreen is printed on the solder mask, so a covered pad or via
+only cuts it with its hole.
 
 An app that prepares scenes in a worker has to copy the document there. Give the worker
 `PcbScene3dScenePreparator.sceneDocument(native)` instead of the whole native document. It

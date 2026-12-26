@@ -434,6 +434,64 @@ test('Pads, tracks, and holes are bare where the mask of their side is open', ()
     )
 })
 
+test('Silkscreen stays whole over covered pads and vias but not over holes', () => {
+    const flashes = [
+        '%ADD10R,1.200X1.200*%',
+        'D10*',
+        ...[3, 6, 9, 12].map((x) => `${at(x, 5)}D03*`)
+    ]
+    const line = [
+        '%ADD10C,0.150*%',
+        'D10*',
+        `${at(1, 5)}D02*`,
+        `${at(14, 5)}D01*`
+    ]
+    const opening = (...places) => [
+        '%ADD20R,1.300X1.300*%',
+        'D20*',
+        ...places.map((x) => `${at(x, 5)}D03*`)
+    ]
+    const files = {
+        'sample-B_Cu.gbr': gerber('Copper,L2,Bot', flashes),
+        'sample-F_Silkscreen.gbr': gerber('Legend,Top', line),
+        'sample-B_Silkscreen.gbr': gerber('Legend,Bot', line),
+        'sample-PTH.drl': excellon(
+            PLATED,
+            ['T1C0.400'],
+            ['T1', 'X9.0Y5.0', 'X12.0Y5.0']
+        )
+    }
+    // Tells for the middle and the rim of every pad whether it is cut.
+    const cutsOf = (scene, side) =>
+        [3, 6, 9, 12].map((middle) =>
+            [middle, middle + 0.45].map((x) =>
+                scene.detail.silkscreen[side].drillCutouts.some((points) => {
+                    const loop = points.map((point) =>
+                        placeOf(scene, point.x, point.y)
+                    )
+                    return AreaSamples.covers([[[...loop, loop[0]]]], x, 5.01)
+                })
+            )
+        )
+    const masked = sceneOfTop(flashes, {
+        ...files,
+        'sample-F_Mask.gbr': gerber('Soldermask,Top', opening(3, 9)),
+        'sample-B_Mask.gbr': gerber('Soldermask,Bot', opening(6, 12))
+    })
+    const bare = [true, true]
+    const whole = [false, false]
+    const drilled = [true, false]
+
+    assert.deepEqual(cutsOf(masked, 'top'), [bare, whole, bare, drilled])
+    assert.deepEqual(cutsOf(masked, 'bottom'), [whole, bare, drilled, bare])
+    assert.deepEqual(cutsOf(sceneOfTop(flashes, files), 'top'), [
+        bare,
+        bare,
+        bare,
+        bare
+    ])
+})
+
 test('Without mask files all copper is bare', () => {
     const scene = sceneOfTop(['%ADD10C,1.600*%', 'D10*', `${at(4, 5)}D03*`], {
         'sample-PTH.drl': excellon(PLATED, ['T1C0.800'], ['T1', 'X4.0Y5.0'])

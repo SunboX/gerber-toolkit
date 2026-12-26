@@ -97,5 +97,5 @@ plans, designs of single changes, and frozen development baselines remain exclud
 the tarball.
 
 Scenes only list cutouts near the silkscreen. Points on random lines have to be cut wherever
-a pad or a hole lies below them. The scene document has to make the same scene as the whole
+a pad or a hole lies below them. Over covered pads and vias, only the hole may be cut. The scene document has to make the same scene as the whole
 document, with and without an outline file, and must not change it.

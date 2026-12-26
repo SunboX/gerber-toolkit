@@ -68,10 +68,13 @@ export class GerberScene3dSilkscreenCutoutBuilder {
             ...(detail.vias || []).map((via) => ({
                 ...GerberScene3dSilkscreenCutoutBuilder.#boundsAround(
                     via,
-                    GerberScene3dSilkscreenCutoutBuilder.#viaDiameter(via) / 2
+                    GerberScene3dSilkscreenCutoutBuilder.#viaDiameter(
+                        via,
+                        side
+                    ) / 2
                 ),
                 cutouts: () =>
-                    GerberScene3dSilkscreenCutoutBuilder.#viaCutouts(via)
+                    GerberScene3dSilkscreenCutoutBuilder.#viaCutouts(via, side)
             }))
         ]
         return GerberScene3dSilkscreenCutoutBuilder.#dedupeCutouts(
@@ -132,14 +135,18 @@ export class GerberScene3dSilkscreenCutoutBuilder {
     }
 
     /**
-     * Resolves the diameter of the cutout of a via.
+     * Resolves the diameter of the cutout of a via. Below solder mask, only its
+     * hole cuts the silkscreen.
      * @param {object} via Scene via.
+     * @param {'top' | 'bottom'} side Board side.
      * @returns {number}
      */
-    static #viaDiameter(via) {
+    static #viaDiameter(via, side) {
+        const isTented =
+            side === 'bottom' ? via?.isTentingBottom : via?.isTentingTop
         return (
             Math.max(
-                Number(via?.diameter || 0),
+                isTented ? 0 : Number(via?.diameter || 0),
                 Number(via?.holeDiameter || 0)
             ) +
             CUTOUT_CLEARANCE_MIL * 2
@@ -192,7 +199,7 @@ export class GerberScene3dSilkscreenCutoutBuilder {
             'Y'
         )
 
-        // A pad states no size for a side without its copper.
+        // A pad has no size on a side without bare copper.
         if (
             !Number.isFinite(x) ||
             !Number.isFinite(y) ||
@@ -301,26 +308,34 @@ export class GerberScene3dSilkscreenCutoutBuilder {
     /**
      * Builds cutouts for one via.
      * @param {object} via Scene via.
+     * @param {'top' | 'bottom'} side Board side.
      * @returns {object[]}
      */
-    static #viaCutouts(via) {
+    static #viaCutouts(via, side) {
         const cutout = GerberScene3dSilkscreenCutoutBuilder.#circleCutout(
             Number(via?.x),
             Number(via?.y),
-            GerberScene3dSilkscreenCutoutBuilder.#viaDiameter(via)
+            GerberScene3dSilkscreenCutoutBuilder.#viaDiameter(via, side)
         )
 
         return cutout ? [cutout] : []
     }
 
     /**
-     * Resolves one side-specific pad size.
+     * Resolves the size of the bare copper of a pad on one side. Silkscreen is
+     * printed on the solder mask, so it stays whole over a covered pad.
      * @param {object} pad Scene pad.
      * @param {'top' | 'bottom'} side Board side.
      * @param {'X' | 'Y'} axis Size axis.
      * @returns {number}
      */
     static #sideSize(pad, side, axis) {
+        const isBare =
+            side === 'bottom'
+                ? pad?.hasBottomSolderMaskOpening
+                : pad?.hasTopSolderMaskOpening
+        if (isBare === false) return 0
+
         return Number(
             side === 'bottom'
                 ? pad?.['sizeBottom' + axis]
