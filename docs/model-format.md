@@ -215,6 +215,12 @@ or in the Gerber format. The content decides about the format, not the name.
 - Holes of Excellon files also name their `tool`. Gerber files do not name one.
 - Excellon files mill ways with `G01`, `G02`, and `G03`. A straight way is a slot, and an
   arc is a row of slots.
+- Rows (`R`), relative places (`G91`), moved zero points (`G93`), and repeated patterns (`M25`,
+  `M01`, `M02`) of Excellon files are resolved, so every hole is in `drills` at its own place.
+- Circles that a tool mills (`G32`, `G33`) or drills (`G84`) are round holes of the stated size.
+- Only the machine knows the holes of texts (`M97`, `M98`), stored patterns (`M99`, `P`), and
+  groups (`G39`, `G82`, `G83`). They are missing, and `diagnostics` names each such command once.
+- After repeats, a file has a million holes at most. `diagnostics` tells when some are missing.
 - `plated` follows the last comment before the definition of a tool, such as
   `;TYPE=NON_PLATED` or `; #@! TA.AperFunction,Plated,PTH,ComponentDrill`. Without one,
   the file function or the name of the file decides.

@@ -125,6 +125,10 @@ See the [0.4.18 release notes](docs/release-notes-v0.4.18.md).
 Version 0.4.19 keeps the silkscreen of 3D scenes whole over pads and vias below solder mask.
 See the [0.4.19 release notes](docs/release-notes-v0.4.19.md).
 
+Version 0.4.20 reads the rare commands of Excellon files: rows of holes, moved zero points,
+relative places, milled circles, and repeated patterns. See the
+[0.4.20 release notes](docs/release-notes-v0.4.20.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -236,6 +240,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.20 release notes](docs/release-notes-v0.4.20.md)
 - [0.4.19 release notes](docs/release-notes-v0.4.19.md)
 - [0.4.18 release notes](docs/release-notes-v0.4.18.md)
 - [0.4.17 release notes](docs/release-notes-v0.4.17.md)

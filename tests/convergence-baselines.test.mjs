@@ -881,7 +881,7 @@ test('Gerber development baselines stay outside the published package', async ()
         paths.some((path) => path.startsWith('tests/')),
         false
     )
-    assert.equal(packed.unpackedSize < 900_000, true)
+    assert.equal(packed.unpackedSize < 940_000, true)
 })
 
 test('Gerber feature ledger freezes every preservation decision and availability map', async () => {

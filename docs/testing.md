@@ -89,12 +89,16 @@ Tests use synthetic Gerber, Excellon, and ZIP payloads generated in code.
 Production fabrication packages and source-derived fixture names must not be
 committed.
 
-The published runtime is held below a 900 kB unpacked package envelope. That
+The published runtime is held below a 940 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
 130 kB of source, the browser-safe ordered polygon compositor, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, development
 plans, designs of single changes, and frozen development baselines remain excluded from
 the tarball.
+
+Excellon files state the same holes in many ways. Random files write them in short, with rows,
+relative places, and moved zero points, and have to give the same holes as every place in full.
+Repeated patterns are compared with places that are worked out by hand.
 
 Scenes only list cutouts near the silkscreen. Points on random lines have to be cut wherever
 a pad or a hole lies below them. Over covered pads and vias, only the hole may be cut. The scene document has to make the same scene as the whole

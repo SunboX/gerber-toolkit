@@ -1,13 +1,34 @@
 import { GerberArcSampler } from './GerberArcSampler.mjs'
 import { GerberBounds } from './GerberBounds.mjs'
 import { GerberCoordinateParser } from './GerberCoordinateParser.mjs'
+import { GerberDrillCommands } from './GerberDrillCommands.mjs'
+import { GerberDrillPattern } from './GerberDrillPattern.mjs'
 
-/** Ways that a tool cuts by the digit of their G code. */
+/** Ways that a tool cuts by their G code. */
 const ROUTES = new Map([
-    ['1', { isArc: false }],
-    ['2', { isArc: true, clockwise: true }],
-    ['3', { isArc: true, clockwise: false }]
+    [1, { isArc: false }],
+    [2, { isArc: true, clockwise: true }],
+    [3, { isArc: true, clockwise: false }]
 ])
+
+/** G codes that return to drilling. The older format writes the second one. */
+const DRILL_CODES = new Set([5, 81])
+
+/** G codes that mill a circle around a center. */
+const CIRCLE_CODES = new Set([32, 33])
+
+/** G codes that make a slot or a round opening of the coordinates before them. */
+const SLOT_CODES = new Set([85, 87])
+const OPENING_CODE = 84
+
+/** G codes with other values than places to drill: a pause, and places that a camera looks at. */
+const VALUE_CODES = new Set([4, 35, 36, 45, 46])
+
+/** G codes that drill groups of holes which only the machine knows. */
+const GROUP_CODES = new Set([39, 82, 83])
+
+/** Largest number of repeats that a command can state. */
+const MAX_REPEATS = 9999
 
 /** Plating by the X2 tool function that states it. */
 const TOOL_PLATING = new Map([
@@ -29,14 +50,18 @@ export class GerberDrillParser {
         const state = GerberDrillParser.#initialState(role)
 
         for (const rawLine of String(text || '').split(/\r?\n/u)) {
-            GerberDrillParser.#applyLine(rawLine.trim(), state)
+            // Some files number their lines.
+            GerberDrillParser.#applyLine(
+                rawLine.trim().replace(/^N\d+\s*/iu, ''),
+                state
+            )
         }
 
         return {
             unit: state.unit,
             drills: state.drills,
             diagnostics: state.diagnostics,
-            bounds: state.bounds.toObject()
+            bounds: GerberDrillParser.#boundsOf(state.drills).toObject()
         }
     }
 
@@ -47,6 +72,7 @@ export class GerberDrillParser {
      */
     static #initialState(role) {
         const plated = role?.plated !== false
+        const drills = []
         return {
             unit: 'mm',
             coordinateParser: new GerberCoordinateParser(),
@@ -54,15 +80,23 @@ export class GerberDrillParser {
             currentTool: '',
             currentPlated: plated,
             defaultPlated: plated,
-            currentX: null,
-            currentY: null,
+            // A header only describes the tools.
+            isHeader: false,
+            isIncremental: false,
+            // Zero point of the program, the place of the tool once it is known,
+            // and the place that an axis has when the file leaves it out.
+            zero: { x: 0, y: 0 },
+            position: null,
+            kept: { x: 0, y: 0 },
             route: null,
             arc: {},
             // Unknown until the file lowers its tool for the first time.
             isToolDown: undefined,
-            drills: [],
-            diagnostics: [],
-            bounds: new GerberBounds()
+            // The next coordinates say where a text begins.
+            isReference: false,
+            pattern: new GerberDrillPattern(drills),
+            drills,
+            diagnostics: []
         }
     }
 
@@ -80,25 +114,31 @@ export class GerberDrillParser {
             return
         }
 
+        if (line.startsWith('%')) {
+            // It ends the header, and everything after it can be repeated.
+            state.isHeader = false
+            state.pattern.begin()
+            return
+        }
+
         if (/^(?:INCH|METRIC)\b/iu.test(line)) {
             GerberDrillParser.#applyUnitLine(line, state)
             return
         }
 
-        if (/^M7[12]$/iu.test(line)) {
-            GerberDrillParser.#setUnit(
-                state,
-                /^M72$/iu.test(line) ? 'inch' : 'mm'
-            )
+        const increments = /^ICI,(ON|OFF)\b/iu.exec(line)
+        if (increments) {
+            state.isIncremental = increments[1].toUpperCase() === 'ON'
             return
         }
 
         if (GerberDrillParser.#applyToolDefinition(line, state)) return
-        if (GerberDrillParser.#applyToolSelection(line, state)) return
-        if (GerberDrillParser.#applyToolPosition(line, state)) return
-        if (GerberDrillParser.#applySlotCommand(line, state)) return
+        if (GerberDrillParser.#applyStoredText(line, state)) return
 
-        GerberDrillParser.#applyCoordinateLine(line, state)
+        const commands = GerberDrillCommands.read(line)
+        for (const index of commands.keys()) {
+            GerberDrillParser.#applyCommand(commands, index, state)
+        }
     }
 
     /**
@@ -201,7 +241,8 @@ export class GerberDrillParser {
     }
 
     /**
-     * Applies one drill tool definition.
+     * Applies one drill tool definition. Outside of the header it also picks up
+     * the tool.
      * @param {string} line Source line.
      * @param {object} state Parser state.
      * @returns {boolean}
@@ -215,37 +256,187 @@ export class GerberDrillParser {
             diameter: Number.parseFloat(match[2]),
             plated: state.currentPlated
         })
+        if (!state.isHeader) GerberDrillParser.#selectTool(state, match[1])
         return true
     }
 
     /**
-     * Applies one drill tool selection.
-     * @param {string} line Source line.
+     * Picks up a tool, which drills until the file names a way.
      * @param {object} state Parser state.
-     * @returns {boolean}
+     * @param {string} digits Digits of the tool.
+     * @returns {void}
      */
-    static #applyToolSelection(line, state) {
-        const match = /^T(\d+)$/iu.exec(line)
-        if (!match) return false
-
-        state.currentTool = GerberDrillParser.#toolCode(match[1])
+    static #selectTool(state, digits) {
+        const tool = GerberDrillParser.#toolCode(digits)
+        // The last two of four digits name a compensation value.
+        const isIndexed = digits.length === 4 && !state.tools.has(tool)
+        state.currentTool = isIndexed
+            ? GerberDrillParser.#toolCode(digits.slice(0, 2))
+            : tool
         state.route = null
-        return true
     }
 
     /**
-     * Applies a command that lowers or lifts the routing tool.
+     * Applies a text or a pattern that the machine drills with its own font or
+     * from its own memory. The coordinates behind it, or in the next line, only
+     * say where it begins.
      * @param {string} line Source line.
      * @param {object} state Parser state.
      * @returns {boolean}
      */
-    static #applyToolPosition(line, state) {
-        const match = /^M1([4-7])$/iu.exec(line)
-        if (!match) return false
+    static #applyStoredText(line, state) {
+        const [command] = /^M9[789]\b/iu.exec(line) || []
+        if (!command) return false
 
-        if (match[1] < '6') state.isToolDown = true
-        else GerberDrillParser.#liftTool(state)
+        GerberDrillParser.#reportUnsupported(state, command.toUpperCase())
+        state.isReference = !/\sX[+-]?[0-9.]*Y[+-]?[0-9.]*$/iu.test(line)
         return true
+    }
+
+    /**
+     * Applies one command of a line.
+     * @param {ReturnType<typeof GerberDrillCommands.read>} commands Commands of the line.
+     * @param {number} index Index of the command.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #applyCommand(commands, index, state) {
+        const command = commands[index]
+        const { letter, digits, number } = command
+        if (letter === 'T') {
+            GerberDrillParser.#selectTool(state, digits)
+        } else if (letter === 'M') {
+            GerberDrillParser.#applyMachineCommand(commands, index, state)
+        } else if (letter === 'R') {
+            GerberDrillParser.#repeatHole(command, state)
+        } else if (
+            letter === 'P' ||
+            (letter === 'G' && GROUP_CODES.has(number))
+        ) {
+            GerberDrillParser.#reportUnsupported(
+                state,
+                letter === 'P' ? letter : letter + digits
+            )
+        } else {
+            GerberDrillParser.#applyGeometry(
+                command,
+                commands[index + 1],
+                state
+            )
+        }
+    }
+
+    /**
+     * Applies one M code. Coordinates behind it are no place to drill.
+     * @param {ReturnType<typeof GerberDrillCommands.read>} commands Commands of the line.
+     * @param {number} index Index of the code.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #applyMachineCommand(commands, index, state) {
+        // The older format has codes of its own for the same patterns.
+        switch (commands[index].number) {
+            case 1:
+            case 24:
+                state.pattern.end()
+                break
+            case 2:
+            case 26:
+                GerberDrillParser.#repeatPattern(commands, index, state)
+                break
+            case 8:
+            case 27:
+                state.pattern.finish()
+                break
+            case 14:
+            case 15:
+                state.isToolDown = true
+                break
+            case 16:
+            case 17:
+                GerberDrillParser.#liftTool(state)
+                break
+            case 25:
+                state.pattern.begin()
+                break
+            case 48:
+                state.isHeader = true
+                break
+            case 71:
+                GerberDrillParser.#setUnit(state, 'mm')
+                break
+            case 72:
+                GerberDrillParser.#setUnit(state, 'inch')
+                break
+            case 95:
+                state.isHeader = false
+                break
+        }
+    }
+
+    /**
+     * Repeats a pattern of holes. Without coordinates the next repeat starts
+     * from the pattern again.
+     * @param {ReturnType<typeof GerberDrillCommands.read>} commands Commands of the line.
+     * @param {number} index Index of the code.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #repeatPattern(commands, index, state) {
+        const { values } = commands[index]
+        if (!values.has('X') && !values.has('Y')) {
+            state.pattern.rewind()
+            return
+        }
+
+        const [first] = commands
+        const turns = commands
+            .slice(index)
+            .filter(({ letter }) => letter === 'M')
+            .map(({ number }) => number)
+        const hasTurn = (...numbers) =>
+            numbers.some((number) => turns.includes(number))
+        const isComplete = state.pattern.repeat(
+            GerberDrillParser.#parseStep(values, state),
+            {
+                count:
+                    first.letter === 'R'
+                        ? Math.min(first.number, MAX_REPEATS)
+                        : 1,
+                isMirroredX: hasTurn(80, 21),
+                isMirroredY: hasTurn(90, 22),
+                isSwapped: hasTurn(70, 23),
+                zero: state.zero
+            }
+        )
+        if (!isComplete) GerberDrillParser.#reportLimit(state)
+    }
+
+    /**
+     * Repeats the last hole in a row. The position moves along, and the step
+     * between two holes does not depend on the zero point.
+     * @param {ReturnType<typeof GerberDrillCommands.read>[number]} command Command with the number of repeats and their step.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #repeatHole({ number, values }, state) {
+        if (!values.has('X') && !values.has('Y')) return
+
+        const step = GerberDrillParser.#parseStep(values, state)
+        const start = state.position || state.zero
+        const count = Math.min(number, MAX_REPEATS)
+        if (!GerberDrillPattern.hasRoom(state.drills, count)) {
+            GerberDrillParser.#reportLimit(state)
+            return
+        }
+        for (let index = 1; index <= count; index += 1) {
+            const point = GerberDrillParser.#point(
+                start.x + index * step.x,
+                start.y + index * step.y
+            )
+            GerberDrillParser.#appendDrill(state, point)
+            GerberDrillParser.#moveTool(state, point)
+        }
     }
 
     /**
@@ -260,129 +451,210 @@ export class GerberDrillParser {
     }
 
     /**
-     * Applies one G85 slot command when present.
-     * @param {string} line Source line.
-     * @param {object} state Parser state.
-     * @returns {boolean}
-     */
-    static #applySlotCommand(line, state) {
-        const match =
-            /^(?:X([+-]?[0-9.]+)Y([+-]?[0-9.]+))?G85X([+-]?[0-9.]+)Y([+-]?[0-9.]+)$/iu.exec(
-                line
-            )
-        if (!match) return false
-        if (match[1] !== undefined && match[2] !== undefined) {
-            GerberDrillParser.#setCurrentPoint(
-                state,
-                state.coordinateParser.parseX(match[1]),
-                state.coordinateParser.parseY(match[2])
-            )
-        }
-        if (
-            !Number.isFinite(state.currentX) ||
-            !Number.isFinite(state.currentY)
-        ) {
-            return false
-        }
-
-        const x = state.coordinateParser.parseX(match[3])
-        const y = state.coordinateParser.parseY(match[4])
-        GerberDrillParser.#appendSlot(state, x, y)
-        GerberDrillParser.#setCurrentPoint(state, x, y)
-        return true
-    }
-
-    /**
-     * Applies one coordinate-bearing drill line. A G code counts for the lines
-     * after it as well.
-     * @param {string} line Source line.
+     * Applies coordinates and the G code before them. A way counts for the
+     * lines after it as well.
+     * @param {ReturnType<typeof GerberDrillCommands.read>[number]} command Command.
+     * @param {ReturnType<typeof GerberDrillCommands.read>[number] | undefined} next Next command of the line.
      * @param {object} state Parser state.
      * @returns {void}
      */
-    static #applyCoordinateLine(line, state) {
-        const [, code] = /^G0?([0-35])(?![0-9])/iu.exec(line) || []
-        if (code) state.route = ROUTES.get(code) || null
-        if (code === '5') GerberDrillParser.#liftTool(state)
+    static #applyGeometry(command, next, state) {
+        const { values } = command
+        const code = command.letter === 'G' ? command.number : null
+        if (VALUE_CODES.has(code)) return
+        if (code === 93) {
+            GerberDrillParser.#moveZero(values, state)
+            return
+        }
+        if (code === OPENING_CODE) {
+            GerberDrillParser.#appendOpening(values, state)
+            return
+        }
 
-        const words = GerberDrillParser.#words(line)
-        const point = GerberDrillParser.#parsePoint(words, state)
-        if (!point) return
+        if (code === 90 || code === 91) state.isIncremental = code === 91
+        if (code === 0 || ROUTES.has(code)) state.route = ROUTES.get(code)
+        if (DRILL_CODES.has(code)) GerberDrillParser.#liftTool(state)
 
-        if (code !== '0') {
+        const isCircle = CIRCLE_CODES.has(code)
+        if (!GerberDrillParser.#hasPoint(values, isCircle, state)) return
+
+        const point = GerberDrillParser.#parsePoint(values, state)
+        if (isCircle) {
+            GerberDrillParser.#appendCircle(values, point, state)
+        } else if (SLOT_CODES.has(code) && state.position) {
+            GerberDrillParser.#appendSlot(state, state.position, point)
+        } else if (!GerberDrillParser.#isMove(code, next, state)) {
             if (!state.isToolDown && !state.route) {
-                GerberDrillParser.#appendDrill(state, point.x, point.y)
+                GerberDrillParser.#appendDrill(state, point)
             } else if (state.isToolDown !== false) {
-                GerberDrillParser.#appendRoute(state, words, point)
+                GerberDrillParser.#appendRoute(state, values, point)
             }
         }
-        GerberDrillParser.#setCurrentPoint(state, point.x, point.y)
+        GerberDrillParser.#moveTool(state, point)
+        state.isReference = false
     }
 
     /**
-     * Reads the coordinates and arc values of a line.
-     * @param {string} line Source line.
-     * @returns {Map<string, string>} Values by their letter.
+     * Tells whether coordinates only move the tool: a fast move, the start of a
+     * slot, the center of an opening, or the place of a text.
+     * @param {number | null} code G code before the coordinates.
+     * @param {ReturnType<typeof GerberDrillCommands.read>[number] | undefined} next Next command of the line.
+     * @param {object} state Parser state.
+     * @returns {boolean}
      */
-    static #words(line) {
-        return new Map(
-            [...line.matchAll(/([XYIJA])([+-]?[0-9.]+)/giu)].map(
-                ([, letter, value]) => [letter.toUpperCase(), value]
-            )
+    static #isMove(code, next, state) {
+        return (
+            code === 0 ||
+            state.isReference ||
+            (next?.letter === 'G' &&
+                (SLOT_CODES.has(next.number) || next.number === OPENING_CODE))
         )
     }
 
     /**
-     * Parses the point of a line. An omitted axis keeps its value, and a full
-     * circle can omit both.
-     * @param {Map<string, string>} words Values of the line.
+     * Moves the tool to a point.
      * @param {object} state Parser state.
-     * @returns {{ x: number, y: number } | null}
+     * @param {{ x: number, y: number }} point Point.
+     * @returns {void}
      */
-    static #parsePoint(words, state) {
-        const isCircle =
-            state.route?.isArc && (words.has('I') || words.has('J'))
-        if (!words.has('X') && !words.has('Y') && !isCircle) return null
+    static #moveTool(state, point) {
+        state.position = point
+        state.kept = point
+    }
 
-        const x = words.has('X')
-            ? state.coordinateParser.parseX(words.get('X'))
-            : state.currentX
-        const y = words.has('Y')
-            ? state.coordinateParser.parseY(words.get('Y'))
-            : state.currentY
+    /**
+     * Moves the zero point of the program, but not the tool. An omitted axis
+     * keeps the value that the file has stated, which now lies elsewhere.
+     * @param {Map<string, string>} values Values of the command.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #moveZero(values, state) {
+        const { kept, zero } = state
+        const step = GerberDrillParser.#parseStep(values, state)
+        state.zero = {
+            x: values.has('X') ? step.x : zero.x,
+            y: values.has('Y') ? step.y : zero.y
+        }
+        state.kept = GerberDrillParser.#point(
+            kept.x + state.zero.x - zero.x,
+            kept.y + state.zero.y - zero.y
+        )
+    }
 
-        return Number.isFinite(x) && Number.isFinite(y)
-            ? {
-                  x: GerberDrillParser.#round(x),
-                  y: GerberDrillParser.#round(y)
-              }
-            : null
+    /**
+     * Parses the way between two holes. An omitted axis has no way.
+     * @param {Map<string, string>} values Values of a command.
+     * @param {object} state Parser state.
+     * @returns {{ x: number, y: number }}
+     */
+    static #parseStep(values, state) {
+        return {
+            x: state.coordinateParser.parseX(values.get('X')) || 0,
+            y: state.coordinateParser.parseY(values.get('Y')) || 0
+        }
+    }
+
+    /**
+     * Tells whether a command has a point. Most state an axis at least. A circle
+     * around the tool, or one that starts and ends there, can omit both.
+     * @param {Map<string, string>} values Values of the command.
+     * @param {boolean} isCircle Whether the point is the center of a circle.
+     * @param {object} state Parser state.
+     * @returns {boolean}
+     */
+    static #hasPoint(values, isCircle, { position, route }) {
+        if (values.has('X') || values.has('Y')) return true
+        if (!position) return false
+        return isCircle
+            ? values.has('A')
+            : Boolean(route?.isArc && (values.has('I') || values.has('J')))
+    }
+
+    /**
+     * Parses the point of a command. Relative coordinates count from the tool,
+     * all others from the zero point of the program. An omitted axis keeps its
+     * value.
+     * @param {Map<string, string>} values Values of the command.
+     * @param {object} state Parser state.
+     * @returns {{ x: number, y: number }}
+     */
+    static #parsePoint(values, state) {
+        const { isIncremental, kept, position, zero } = state
+        const step = GerberDrillParser.#parseStep(values, state)
+        const start = isIncremental ? position || zero : zero
+        const omitted = isIncremental ? start : kept
+        return GerberDrillParser.#point(
+            values.has('X') ? start.x + step.x : omitted.x,
+            values.has('Y') ? start.y + step.y : omitted.y
+        )
     }
 
     /**
      * Appends the way of the tool to a point. An arc becomes a row of slots.
      * @param {object} state Parser state.
-     * @param {Map<string, string>} words Values of the line.
+     * @param {Map<string, string>} values Values of the command.
      * @param {{ x: number, y: number }} point End of the way.
      * @returns {void}
      */
-    static #appendRoute(state, words, point) {
-        const { currentX: x1, currentY: y1, route } = state
-        if (!Number.isFinite(x1) || !Number.isFinite(y1)) return
+    static #appendRoute(state, values, point) {
+        const { position, route } = state
+        if (!position) return
 
-        const way = { ...route, x1, y1, x2: point.x, y2: point.y }
+        const way = {
+            ...route,
+            x1: position.x,
+            y1: position.y,
+            x2: point.x,
+            y2: point.y
+        }
         const [, ...ends] = GerberArcSampler.points(
             route?.isArc
                 ? {
                       ...way,
-                      ...GerberDrillParser.#arcCenter(state, words, way)
+                      ...GerberDrillParser.#arcCenter(state, values, way)
                   }
                 : way
         )
-        for (const end of ends) {
-            const [x, y] = [end.x, end.y].map(GerberDrillParser.#round)
-            GerberDrillParser.#appendSlot(state, x, y)
-            GerberDrillParser.#setCurrentPoint(state, x, y)
+        let start = position
+        for (const { x, y } of ends) {
+            const end = GerberDrillParser.#point(x, y)
+            GerberDrillParser.#appendSlot(state, start, end)
+            start = end
         }
+    }
+
+    /**
+     * Appends the opening of a milled circle. The file states its center and its
+     * radius, or leaves out the radius when it is the same as before. The tool
+     * runs inside of the circle, so the opening has the stated size.
+     * @param {Map<string, string>} values Values of the command.
+     * @param {{ x: number, y: number }} center Center of the circle.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #appendCircle(values, center, state) {
+        if (values.has('A')) {
+            state.arc = {
+                radius: Math.abs(
+                    state.coordinateParser.parseOffset(values.get('A'))
+                )
+            }
+        }
+        GerberDrillParser.#appendDrill(state, center, 2 * state.arc.radius)
+    }
+
+    /**
+     * Appends an opening of many holes in a circle around the last coordinates.
+     * The file states its diameter.
+     * @param {Map<string, string>} values Values of the command.
+     * @param {object} state Parser state.
+     * @returns {void}
+     */
+    static #appendOpening(values, state) {
+        if (!state.position) return
+        const { x: diameter } = GerberDrillParser.#parseStep(values, state)
+        GerberDrillParser.#appendDrill(state, state.position, diameter)
     }
 
     /**
@@ -390,16 +662,16 @@ export class GerberDrillParser {
      * this way, or the radius of an arc that turns no further than half a
      * circle. Arcs without either use the values of the arc before.
      * @param {object} state Parser state.
-     * @param {Map<string, string>} words Values of the line.
+     * @param {Map<string, string>} values Values of the command.
      * @param {{ x1: number, y1: number, x2: number, y2: number, clockwise: boolean }} way Ends and direction of the arc.
      * @returns {{ i?: number, j?: number }} Way, which is empty without any values.
      */
-    static #arcCenter(state, words, { x1, y1, x2, y2, clockwise }) {
+    static #arcCenter(state, values, { x1, y1, x2, y2, clockwise }) {
         const parse = (letter) =>
-            state.coordinateParser.parseOffset(words.get(letter)) || 0
-        if (words.has('A')) {
+            state.coordinateParser.parseOffset(values.get(letter)) || 0
+        if (values.has('A')) {
             state.arc = { radius: Math.abs(parse('A')) }
-        } else if (words.has('I') || words.has('J')) {
+        } else if (values.has('I') || values.has('J')) {
             state.arc = { i: parse('I'), j: parse('J') }
         }
         if (!('radius' in state.arc)) return state.arc
@@ -415,91 +687,128 @@ export class GerberDrillParser {
     }
 
     /**
-     * Appends one round drill hit.
+     * Appends one round hole. No hole is smaller than its tool.
      * @param {object} state Parser state.
-     * @param {number} x Drill X.
-     * @param {number} y Drill Y.
+     * @param {{ x: number, y: number }} point Center.
+     * @param {number} [opening] Diameter of a hole that the tool makes larger, in millimeters.
      * @returns {void}
      */
-    static #appendDrill(state, x, y) {
-        const tool = GerberDrillParser.#currentTool(state)
-        const diameter = GerberDrillParser.#diameterMillimeters(
-            tool.diameter,
-            state.unit
-        )
+    static #appendDrill(state, point, opening) {
+        const { diameter, plated } = GerberDrillParser.#currentTool(state)
         state.drills.push({
-            x,
-            y,
-            diameter,
-            plated: tool.plated,
+            x: point.x,
+            y: point.y,
+            diameter: opening
+                ? Math.max(diameter, GerberDrillParser.#round(opening))
+                : diameter,
+            plated,
             tool: state.currentTool || 'T00'
         })
-        state.bounds.includePoint(x, y, diameter / 2)
     }
 
     /**
-     * Appends one routed slot.
+     * Appends one slot as wide as its tool.
      * @param {object} state Parser state.
-     * @param {number} x End X.
-     * @param {number} y End Y.
+     * @param {{ x: number, y: number }} start Start.
+     * @param {{ x: number, y: number }} end End.
      * @returns {void}
      */
-    static #appendSlot(state, x, y) {
-        if (
-            !Number.isFinite(state.currentX) ||
-            !Number.isFinite(state.currentY)
-        ) {
-            return
-        }
-
-        const tool = GerberDrillParser.#currentTool(state)
-        const diameter = GerberDrillParser.#diameterMillimeters(
-            tool.diameter,
-            state.unit
-        )
+    static #appendSlot(state, start, end) {
+        const { diameter, plated } = GerberDrillParser.#currentTool(state)
         state.drills.push({
             type: 'slot',
-            x1: state.currentX,
-            y1: state.currentY,
-            x2: x,
-            y2: y,
+            x1: start.x,
+            y1: start.y,
+            x2: end.x,
+            y2: end.y,
             diameter,
-            plated: tool.plated,
+            plated,
             tool: state.currentTool || 'T00'
         })
-        state.bounds.includeSegment(
-            state.currentX,
-            state.currentY,
-            x,
-            y,
-            diameter / 2
+    }
+
+    /**
+     * Returns a point with rounded coordinates.
+     * @param {number} x X coordinate.
+     * @param {number} y Y coordinate.
+     * @returns {{ x: number, y: number }}
+     */
+    static #point(x, y) {
+        return {
+            x: GerberDrillParser.#round(x),
+            y: GerberDrillParser.#round(y)
+        }
+    }
+
+    /**
+     * Reports a command whose holes are missing.
+     * @param {object} state Parser state.
+     * @param {string} name Letter and number of the command.
+     * @returns {void}
+     */
+    static #reportUnsupported(state, name) {
+        GerberDrillParser.#warn(
+            state,
+            `Drill command ${name} is not supported, its holes are missing.`
         )
     }
 
     /**
-     * Updates the current drill position.
+     * Reports that a file repeats more holes than can be shown.
      * @param {object} state Parser state.
-     * @param {number} x Current X.
-     * @param {number} y Current Y.
      * @returns {void}
      */
-    static #setCurrentPoint(state, x, y) {
-        state.currentX = x
-        state.currentY = y
+    static #reportLimit(state) {
+        GerberDrillParser.#warn(
+            state,
+            'The drill file repeats too many holes, some of them are missing.'
+        )
     }
 
     /**
-     * Returns the active tool metadata.
+     * Adds a warning, which counts once for the whole file.
+     * @param {object} state Parser state.
+     * @param {string} message Message.
+     * @returns {void}
+     */
+    static #warn({ diagnostics }, message) {
+        if (diagnostics.some((diagnostic) => diagnostic.message === message)) {
+            return
+        }
+        diagnostics.push({ severity: 'warning', message })
+    }
+
+    /**
+     * Returns the area of all holes.
+     * @param {object[]} drills Holes and slots.
+     * @returns {GerberBounds}
+     */
+    static #boundsOf(drills) {
+        const bounds = new GerberBounds()
+        for (const { type, x, y, x1, y1, x2, y2, diameter } of drills) {
+            if (type === 'slot') {
+                bounds.includeSegment(x1, y1, x2, y2, diameter / 2)
+            } else {
+                bounds.includePoint(x, y, diameter / 2)
+            }
+        }
+        return bounds
+    }
+
+    /**
+     * Returns the diameter of the active tool in millimeters, and its plating.
      * @param {object} state Parser state.
      * @returns {{ diameter: number, plated: boolean }}
      */
-    static #currentTool(state) {
-        return (
-            state.tools.get(state.currentTool) || {
-                diameter: 0,
-                plated: state.defaultPlated
-            }
-        )
+    static #currentTool({ currentTool, defaultPlated, tools, unit }) {
+        const tool = tools.get(currentTool)
+        return {
+            diameter: GerberDrillParser.#diameterMillimeters(
+                tool?.diameter,
+                unit
+            ),
+            plated: tool?.plated ?? defaultPlated
+        }
     }
 
     /**
