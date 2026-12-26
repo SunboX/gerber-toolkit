@@ -588,7 +588,8 @@ test('GerberPcbSvgRenderer marks layers for the switches of a viewer', () => {
         'bottom-paste': ' pcb-solder-paste',
         'top-copper': ' pcb-copper pcb-copper--surface',
         'board-outline': '',
-        'fabrication-layer': '',
+        'fabrication-layer': ' pcb-fabrication',
+        'drill-map': ' pcb-fabrication',
         'plated-drill': ''
     }
     const layers = Object.keys(roles).map((role) => ({

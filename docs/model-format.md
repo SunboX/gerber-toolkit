@@ -46,6 +46,12 @@ explicit X2 attributes:
 - `pcb_silkscreen_*` for X2 Legend artwork, `pcb_solder_paste` for directly
   representable paste flashes, and neutral `pcb_note_*` rows for unsupported or
   ambiguous nonconductive artwork
+- `source_type` on copper rows whose type alone tells something else: `pad` and
+  `track` on a `pcb_copper_pour`, which pads of an unusual shape and copper that
+  the solder mask covers in part become, and `via` on the `pcb_smtpad` or
+  `pcb_copper_pour` of a small round flash with a small drill in its middle
+- `source_layer` on neutral rows of the solder mask and the solder paste, such as
+  `F.Mask` or `B.Paste`
 - `pcb_hole` and `pcb_plated_hole` for non-plated/plated round hits and straight
   routed slots, including pill rotation and outer dimensions, from drill files in
   the Excellon and in the Gerber format

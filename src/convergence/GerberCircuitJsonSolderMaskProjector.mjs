@@ -4,37 +4,24 @@ import { GerberCircuitJsonCopperImageProjector } from './GerberCircuitJsonCopper
 /** Splits canonical copper into mask-covered and exposed BREP geometry. */
 export class GerberCircuitJsonSolderMaskProjector {
     /**
-     * Projects separate copper primitives against the mask openings of the same
-     * side. A primitive that lies completely on one side of the mask keeps its
-     * canonical row.
-     * @param {Record<string, any>[]} copper Native copper primitives.
+     * Prepares the projection of separate copper primitives against the mask
+     * openings of the same side. A primitive that lies completely on one side of
+     * the mask keeps its canonical row.
      * @param {number[][][][]} openings Composed solder-mask openings.
      * @param {string} layer Canonical copper layer.
-     * @param {number} layerIndex Stable layer index.
      * @param {(primitive: Record<string, any>, id: string) => Record<string, any>[]} projectPrimitive Canonical primitive projector.
-     * @param {import('./GerberCircuitJsonLayerReport.mjs').GerberCircuitJsonLayerReport} report Layer report.
-     * @returns {Record<string, any>[]} Covered/exposed copper rows.
+     * @returns {(primitive: Record<string, any>, id: string) => Record<string, any>[]} Projector of one primitive with a stable source suffix.
      */
-    static project(
-        copper,
-        openings,
-        layer,
-        layerIndex,
-        projectPrimitive,
-        report
-    ) {
+    static projector(openings, layer, projectPrimitive) {
         const stencil = new GerberAreaStencil(openings)
-        return copper.flatMap((primitive, index) =>
-            report.area(() =>
-                GerberCircuitJsonSolderMaskProjector.#primitive(
-                    primitive,
-                    stencil,
-                    layer,
-                    `${layerIndex}_${index}`,
-                    projectPrimitive
-                )
+        return (primitive, id) =>
+            GerberCircuitJsonSolderMaskProjector.#primitive(
+                primitive,
+                stencil,
+                layer,
+                id,
+                projectPrimitive
             )
-        )
     }
 
     /**

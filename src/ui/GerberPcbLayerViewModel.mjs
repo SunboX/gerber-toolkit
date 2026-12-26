@@ -1,5 +1,8 @@
-import { GerberDrillIndex } from '../core/gerber/GerberDrillIndex.mjs'
+import { GerberCircuitJsonLayerSemantics } from '../convergence/GerberCircuitJsonLayerSemantics.mjs'
+import { GerberCopperObjects } from '../core/gerber/GerberCopperObjects.mjs'
 import { GerberMaskOpeningClassifier } from '../core/gerber/GerberMaskOpeningClassifier.mjs'
+
+/** @typedef {import('../core/gerber/GerberDrillIndex.mjs').GerberDrillIndex} GerberDrillIndex */
 
 const ROLE_ORDER = [
     'board-outline',
@@ -16,8 +19,6 @@ const ROLE_ORDER = [
     'fabrication-layer',
     'drill-map'
 ]
-const VIA_FLASH_MAX_DIAMETER = 0.85
-const VIA_DRILL_MAX_DIAMETER = 0.45
 /** Classes of the shapes of copper layers by the kind of their object. */
 const COPPER_CLASSES = {
     tracks: ' pcb-track',
@@ -25,8 +26,14 @@ const COPPER_CLASSES = {
     vias: ' pcb-via',
     pads: ' pcb-pad'
 }
+/** Drawings of files that belong to no layer of the board. */
+const DOCUMENTATION = {
+    key: 'fabrication',
+    layerClass: ' pcb-fabrication'
+}
 /** Kinds of objects that fill a layer of their own, by the end of its role. */
 const LAYER_OBJECTS = [
+    { role: 'board-outline', key: 'page' },
     {
         role: 'silkscreen',
         key: 'silkscreen',
@@ -125,11 +132,10 @@ export class GerberPcbLayerViewModel {
     static renderContext(layers, sourceLayers = layers) {
         const drawnLayers = Array.isArray(layers) ? layers : []
         return {
-            viaHoles: new GerberDrillIndex(
+            viaHoles: GerberCopperObjects.viaHoles(
                 drawnLayers
                     .filter(GerberPcbLayerViewModel.isDrillLayer)
                     .flatMap((layer) => layer.drills || [])
-                    .filter(GerberPcbLayerViewModel.#isViaHole)
             ),
             solderMask: GerberMaskOpeningClassifier.build(
                 sourceLayers,
@@ -147,7 +153,7 @@ export class GerberPcbLayerViewModel {
      */
     static objectKey(primitive, layer, renderContext) {
         return GerberPcbLayerViewModel.isCopperLayer(layer)
-            ? GerberPcbLayerViewModel.#copperObject(primitive, renderContext)
+            ? GerberCopperObjects.of(primitive, renderContext.viaHoles)
             : GerberPcbLayerViewModel.#layerObject(layer)?.key
     }
 
@@ -162,10 +168,7 @@ export class GerberPcbLayerViewModel {
         if (GerberPcbLayerViewModel.isCopperLayer(layer)) {
             return (
                 COPPER_CLASSES[
-                    GerberPcbLayerViewModel.#copperObject(
-                        primitive,
-                        renderContext
-                    )
+                    GerberCopperObjects.of(primitive, renderContext.viaHoles)
                 ] +
                 GerberPcbLayerViewModel.#solderMaskAppClass(
                     primitive,
@@ -245,30 +248,16 @@ export class GerberPcbLayerViewModel {
     /**
      * Finds the kind of object that fills a whole layer.
      * @param {object} layer Source layer.
-     * @returns {{ key: string, layerClass?: string, shapeClass?: string } | undefined} Kind and classes, or nothing for copper and other layers.
+     * @returns {{ key: string, layerClass?: string, shapeClass?: string } | undefined} Kind and classes, or nothing for copper.
      */
     static #layerObject(layer) {
         const role = String(layer?.role || '')
-        return LAYER_OBJECTS.find((object) => role.endsWith(object.role))
-    }
+        const known = LAYER_OBJECTS.find((object) => role.endsWith(object.role))
+        if (known) return known
 
-    /**
-     * Names the kind of object that a copper shape belongs to.
-     * @param {object} primitive Primitive model.
-     * @param {{ viaHoles?: GerberDrillIndex }} renderContext Render context.
-     * @returns {'tracks' | 'zones' | 'vias' | 'pads'}
-     */
-    static #copperObject(primitive, renderContext) {
-        if (primitive.type === 'line' || primitive.type === 'arc') {
-            return 'tracks'
-        }
-        if (primitive.type === 'region') return 'zones'
-        return GerberPcbLayerViewModel.#isSmallDrilledFlash(
-            primitive,
-            renderContext
-        )
-            ? 'vias'
-            : 'pads'
+        // Copper between both sides has no role of its own.
+        const { kind } = GerberCircuitJsonLayerSemantics.resolve(layer)
+        return kind === 'copper' ? undefined : DOCUMENTATION
     }
 
     /**
@@ -285,38 +274,6 @@ export class GerberPcbLayerViewModel {
         if (role.startsWith('bottom-')) return 'bottom'
         if (role.startsWith('top-')) return 'top'
         return 'both'
-    }
-
-    /**
-     * Returns true for a small drilled circular flash that should be styled like
-     * the app's normal via rings.
-     * @param {object} primitive Primitive model.
-     * @param {{ viaHoles?: GerberDrillIndex }} renderContext Render context.
-     * @returns {boolean}
-     */
-    static #isSmallDrilledFlash(primitive, renderContext) {
-        if (primitive?.type !== 'flash' || primitive?.shape !== 'circle') {
-            return false
-        }
-        const diameter = Number(primitive.diameter)
-        if (!Number.isFinite(diameter) || diameter > VIA_FLASH_MAX_DIAMETER) {
-            return false
-        }
-
-        return Boolean(renderContext.viaHoles?.at(primitive.x, primitive.y))
-    }
-
-    /**
-     * Checks whether a drill is as small as the hole of a via.
-     * @param {object} drill Drill hit or slot.
-     * @returns {boolean}
-     */
-    static #isViaHole(drill) {
-        return (
-            drill?.type !== 'slot' &&
-            drill?.plated !== false &&
-            Number(drill?.diameter) <= VIA_DRILL_MAX_DIAMETER
-        )
     }
 
     /**

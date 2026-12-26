@@ -2,6 +2,7 @@ import { WorkProgress } from 'circuitjson-toolkit/parser'
 
 import { GerberAreaMemory } from '../core/area/GerberAreaMemory.mjs'
 import { GerberAreaOperation } from '../core/area/GerberAreaOperation.mjs'
+import { GerberCopperObjects } from '../core/gerber/GerberCopperObjects.mjs'
 import { GerberCircuitJsonArcSampler } from './GerberCircuitJsonArcSampler.mjs'
 import { GerberCircuitJsonArtworkImageProjector } from './GerberCircuitJsonArtworkImageProjector.mjs'
 import { GerberCircuitJsonArtworkProjector } from './GerberCircuitJsonArtworkProjector.mjs'
@@ -87,6 +88,9 @@ export class GerberCircuitJsonProjector {
                 images
             )
         )
+        const viaHoles = GerberCopperObjects.viaHoles(
+            layers.flatMap((layer) => layer?.drills || [])
+        )
         const model = [
             ...GerberCircuitJsonProjector.#boards(
                 document,
@@ -101,7 +105,8 @@ export class GerberCircuitJsonProjector {
                 domain,
                 images,
                 masks,
-                ownership
+                ownership,
+                viaHoles
             })
         )
         for (const report of reports) {
@@ -115,7 +120,7 @@ export class GerberCircuitJsonProjector {
      * @param {Record<string, any>[]} layers Native layers.
      * @param {Record<string, any>[]} model List that takes the rows.
      * @param {GerberCircuitJsonLayerReport[]} reports Report of every layer.
-     * @param {Record<string, any>} context Board domain, composed images, mask openings, and ownership.
+     * @param {Record<string, any>} context Board domain, composed images, mask openings, ownership, and holes of vias.
      * @returns {void}
      */
     static #layers(layers, model, reports, context) {
@@ -229,7 +234,7 @@ export class GerberCircuitJsonProjector {
      * Projects one fabrication layer without inventing unsupported semantics.
      * @param {Record<string, any>} layer Native layer.
      * @param {number} layerIndex Stable layer index.
-     * @param {Record<string, any>} context Board domain, composed images, mask openings, ownership, and layer report.
+     * @param {Record<string, any>} context Board domain, composed images, mask openings, ownership, holes of vias, and layer report.
      * @returns {Record<string, any>[]} Canonical rows.
      */
     static #layer(layer, layerIndex, context) {
@@ -248,7 +253,7 @@ export class GerberCircuitJsonProjector {
         )
         const drills = Array.isArray(layer?.drills) ? layer.drills : []
         return [
-            ...(rows || []),
+            ...GerberCircuitJsonLayerSemantics.nameNotes(rows || [], layer),
             ...drills.map((drill, index) =>
                 GerberCircuitJsonProjector.#hole(drill, layerIndex, index)
             )
@@ -267,7 +272,7 @@ export class GerberCircuitJsonProjector {
      */
     static #copperLayer(layer, layerIndex, semantics, context) {
         const { circuitLayer } = semantics
-        const { masks, ownership, report } = context
+        const { masks, ownership, report, viaHoles } = context
         const primitives = GerberCircuitJsonProjector.#primitives(layer)
         const openings = masks.get(circuitLayer)
         const image = GerberCircuitJsonProjector.#copperImage(layer, context)
@@ -292,20 +297,21 @@ export class GerberCircuitJsonProjector {
                 id,
                 ownership.facts(primitive)
             )
-        return openings
-            ? GerberCircuitJsonSolderMaskProjector.project(
-                  primitives,
+        const projectMasked = openings
+            ? GerberCircuitJsonSolderMaskProjector.projector(
                   openings,
                   circuitLayer,
-                  layerIndex,
-                  project,
-                  report
+                  project
               )
-            : primitives.flatMap((primitive, index) =>
-                  report.area(() =>
-                      project(primitive, `${layerIndex}_${index}`)
-                  )
-              )
+            : project
+        return primitives.flatMap((primitive, index) =>
+            report.area(() =>
+                GerberCopperObjects.name(
+                    projectMasked(primitive, `${layerIndex}_${index}`),
+                    GerberCopperObjects.of(primitive, viaHoles)
+                )
+            )
+        )
     }
 
     /**

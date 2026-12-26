@@ -44,8 +44,9 @@ CircuitJSON implementations.
 `hitTestItems()` of the native `PcbInteractionIndex` takes the switches of a
 viewer since 0.4.11: `hiddenLayers` with ids or file names, and `hiddenObjects`
 with any of `tracks`, `zones`, `vias`, `pads`, `holes`, `silkscreen`,
-`solder-mask`, and `solder-paste`. Pass it the items that `build()` returned, not
-copies of them.
+`solder-mask`, and `solder-paste`, since 0.4.22 also with `page` for outlines and
+`fabrication` for drawings that belong to no layer of the board. Pass it the
+items that `build()` returned, not copies of them.
 
 ## Native data inside a common result
 

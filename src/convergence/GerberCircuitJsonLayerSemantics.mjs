@@ -110,6 +110,31 @@ export class GerberCircuitJsonLayerSemantics {
     }
 
     /**
+     * Lets notes name the layer of the board that they lie on. Artwork of the
+     * solder mask and some artwork of the solder paste have no type of their own
+     * in CircuitJSON.
+     * @param {Record<string, any>[]} rows Rows of the layer.
+     * @param {Record<string, any>} layer Native layer.
+     * @returns {Record<string, any>[]} Rows, whose notes state a source layer.
+     */
+    static nameNotes(rows, layer) {
+        const { kind, circuitLayer } =
+            GerberCircuitJsonLayerSemantics.resolve(layer)
+        const role = String(layer?.role || '')
+        const name =
+            kind === 'mask' || role.endsWith('soldermask')
+                ? 'Mask'
+                : kind === 'paste' || role.endsWith('paste')
+                  ? 'Paste'
+                  : ''
+        if (!name) return rows
+        const source_layer = (circuitLayer === 'bottom' ? 'B.' : 'F.') + name
+        return rows.map((row) =>
+            row.type.startsWith('pcb_note_') ? { ...row, source_layer } : row
+        )
+    }
+
+    /**
      * Reads X2 FileFunction tokens retained by the native parser.
      * @param {Record<string, any>} layer Native layer.
      * @returns {string[]} File function tokens.
