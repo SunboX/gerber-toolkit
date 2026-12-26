@@ -13,6 +13,8 @@ states, and all holes of such metric files were at wrong places.
   `INCH,TZ,00.0000`. So do those of the comment that KiCad writes, such as
   `; FORMAT={3:3/ absolute / metric / keep zeros}`.
 - `M71` and `M72` change the digits together with the unit.
+- A damaged number of digits, such as `;FILE_FORMAT=999999999999:4`, is skipped. Until now, it
+  stopped the reader.
 
 ## Commands
 

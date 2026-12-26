@@ -172,8 +172,11 @@ export class GerberDrillParser {
         }
 
         // Written as `FILE_FORMAT=4:4` or as `FORMAT={3:3/ absolute / metric`.
+        // No machine reads ten digits or more, such a comment is damaged.
         const format =
-            /^;\s*(?:FILE_)?FORMAT\s*=\s*\{?\s*(\d+)\s*:\s*(\d+)/iu.exec(line)
+            /^;\s*(?:FILE_)?FORMAT\s*=\s*\{?\s*(\d)\s*:\s*(\d)(?!\d)/iu.exec(
+                line
+            )
         if (!format) return
 
         state.digits.file = [Number(format[1]), Number(format[2])]
@@ -189,7 +192,7 @@ export class GerberDrillParser {
      */
     static #applyUnitLine(line, state) {
         const unit = /^INCH\b/iu.test(line) ? 'inch' : 'mm'
-        const digits = /,\s*(0+)\.(0+)\b/u.exec(line)
+        const digits = /,\s*(0{1,9})\.(0{1,9})\b/u.exec(line)
         if (digits) state.digits[unit] = [digits[1].length, digits[2].length]
         GerberDrillParser.#setUnit(state, unit)
 

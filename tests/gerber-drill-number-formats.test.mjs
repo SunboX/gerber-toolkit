@@ -179,6 +179,22 @@ test('Every unit of a drill file has digits of its own', () => {
     )
 })
 
+test('Drill files with damaged digits in their header are still read', () => {
+    for (const header of [
+        ['METRIC,TZ', ';FILE_FORMAT=999999999999:3'],
+        ['METRIC,LZ', ';FILE_FORMAT=3:999999999999'],
+        ['METRIC,TZ', '; FORMAT={3:10/ absolute / metric / keep zeros}'],
+        ['METRIC,TZ,0000000000.0'],
+        ['METRIC,LZ,0.0000000000']
+    ]) {
+        assert.deepEqual(
+            holesOf(header, ['X012500Y003000']).map(({ x, y }) => [x, y]),
+            [[12.5, 3]],
+            header.join(' ')
+        )
+    }
+})
+
 test('All drill commands read numbers without a decimal point', () => {
     const expected = holesOf(['METRIC'], PROGRAM)
 
