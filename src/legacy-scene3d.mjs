@@ -543,7 +543,8 @@ export class PcbScene3dBuilder {
                 y2: PcbScene3dBuilder.#mmToMil(primitive.y2),
                 cx: PcbScene3dBuilder.#mmToMil(center.x),
                 cy: PcbScene3dBuilder.#mmToMil(center.y),
-                radius: PcbScene3dBuilder.#mmToMil(center.radius)
+                radius: PcbScene3dBuilder.#mmToMil(center.radius),
+                ...PcbScene3dBuilder.#arcAngles(primitive, center)
             },
             board
         )
@@ -574,19 +575,6 @@ export class PcbScene3dBuilder {
      */
     static #mapCopperArc(primitive, layer = null, board) {
         const center = GerberScene3dArcGeometry.center(primitive)
-        const startAngle = GerberScene3dArcGeometry.angleDeg(
-            Number(primitive.x1 || 0) - center.x,
-            Number(primitive.y1 || 0) - center.y
-        )
-        const endAngle = GerberScene3dArcGeometry.angleDeg(
-            Number(primitive.x2 || 0) - center.x,
-            Number(primitive.y2 || 0) - center.y
-        )
-        const angles = GerberScene3dCoordinateMapper.arcAngles(
-            startAngle,
-            endAngle,
-            primitive.clockwise === true
-        )
 
         return GerberScene3dCoordinateMapper.line(
             {
@@ -594,9 +582,7 @@ export class PcbScene3dBuilder {
                 x: PcbScene3dBuilder.#mmToMil(center.x),
                 y: PcbScene3dBuilder.#mmToMil(center.y),
                 radius: PcbScene3dBuilder.#mmToMil(center.radius),
-                startAngle: angles.startAngle,
-                endAngle: angles.endAngle,
-                sweepAngle: angles.sweepAngle,
+                ...PcbScene3dBuilder.#arcAngles(primitive, center),
                 width: PcbScene3dBuilder.#mmToMil(primitive.width || 0),
                 ...(layer
                     ? {
@@ -606,6 +592,25 @@ export class PcbScene3dBuilder {
                     : {})
             },
             board
+        )
+    }
+
+    /**
+     * Resolves the angles of an arc in the axes of a scene.
+     * @param {object} primitive Source primitive.
+     * @param {{ x: number, y: number }} center Center of the arc.
+     * @returns {{ startAngle: number, endAngle: number, sweepAngle: number }} Degrees.
+     */
+    static #arcAngles(primitive, center) {
+        const angle = (x, y) =>
+            GerberScene3dArcGeometry.angleDeg(
+                Number(x || 0) - center.x,
+                Number(y || 0) - center.y
+            )
+        return GerberScene3dCoordinateMapper.arcAngles(
+            angle(primitive.x1, primitive.y1),
+            angle(primitive.x2, primitive.y2),
+            primitive.clockwise === true
         )
     }
 

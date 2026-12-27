@@ -38,7 +38,8 @@ one of these conditions holds:
 
 - the contour is a Gerber region;
 - its directed drawing segments form a source-order-continuous closed path;
-- the layer has authoritative X2 `FileFunction=Profile` semantics.
+- the layer has authoritative X2 `FileFunction=Profile` semantics. Files in older
+  formats state it in a comment (`G04 #@! TF.FileFunction,Profile,NP*`).
 
 Clear-polarity closed geometry remains an explicit cutout. Ambiguous mechanical
 layers may still supply the board perimeter, but pen-separated interior artwork
@@ -49,6 +50,10 @@ Eligible descendants toggle the material state, while ineligible descendants
 are transparent: they emit no board or cutout and do not toggle material, but
 their descendants are still traversed. This prevents suppressed artwork from
 changing the parity of a legitimate nested cutout.
+
+The native contour resolver joins loose strokes as well, by the same condition for
+cutouts. There, a contour in one go also counts when the pen goes up between its
+strokes, as before.
 
 The canonical model and public entrypoint signatures do not change. Native
 parsed line and arc primitives gain `sourcePathId` provenance. The correction

@@ -79,6 +79,11 @@ Clear shapes of scenes are tested with random layers of flashes, lines, arcs, ar
 blocks. At random points, a scene has to be dark where the last shape of the file that covers
 the point is dark. Both ways of cutting have to agree with this rule.
 
+The edge of a board is tested with invented outlines whose strokes are mixed and turned round. They
+have to make the same board as in one go, with the same area and the same cutouts. Edges that are
+drawn twice or in pieces, strokes that lead nowhere, gaps, and several boards in one file have tests
+of their own. Arcs have to start and end by their angles where their ends lie.
+
 Holes in drawn copper are tested with strokes, arcs, dots, and pads painted with many narrow
 strokes. At places all over both sides, a scene has to show copper where a shape of the file lies
 outside of the holes, and no stroke may lie over a hole. Drawn pads are also compared with flashed
@@ -95,9 +100,10 @@ Tests use synthetic Gerber, Excellon, and ZIP payloads generated in code.
 Production fabrication packages and source-derived fixture names must not be
 committed.
 
-The published runtime is held below a 970 kB unpacked package envelope. That
+The published runtime is held below a 1,010 kB unpacked package envelope. That
 budget includes the area computation, which replaces a dependency of 744 kB with
-130 kB of source, the browser-safe ordered polygon compositor, and the shared
+130 kB of source, the browser-safe ordered polygon compositor, the search for the
+edge of a board among loose strokes, and the shared
 CircuitJSON convergence surface; tests, benchmark fixtures, scripts, development
 plans, designs of single changes, and frozen development baselines remain excluded from
 the tarball.

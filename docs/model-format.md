@@ -122,6 +122,22 @@ step-repeat instances receive distinct identities. This keeps CAM inspection
 and exact draw-run intent available without making native layout a hidden
 dependency of common consumers.
 
+A native 3D scene has the edge of the board in `board.segments`, as lines and arcs that follow each
+other, and its cutouts in `board.cutouts`. Arcs state their ends, their center, and with `startAngle`
+and `sweepAngle` the way between them in degrees. Without segments, the board fills its `widthMil` and
+`heightMil`.
+
+- A file may draw the edge as strokes in any order and direction. Strokes that are drawn twice or lead
+  nowhere change nothing. Where several strokes meet, the edge follows the outermost ones.
+- Closed contours that a file draws in one go cut the board. Loops of loose strokes cut it only when
+  their file states that it is the profile, since they can be drawings otherwise.
+- A contour that takes half of the board or more is a line along its edge. It only cuts a window when
+  its file states the profile and hardly any copper, hole, or drawing lies inside of it.
+- A gap in the edge is closed with a straight line when the open strokes reach all four corners.
+- A contour with gaps around it does not become the board when hardly any copper, hole, or drawing
+  lies inside of it. It is a cutout then.
+- Loose strokes around several boards make one body below all of them.
+
 Native 3D scenes hand every hole to one copper flash, also when the drill file rounds
 its place, up to a thousandth of an inch. The via `diameter` is the authored copper
 annulus diameter when one is available, with a physical barrel-wall fallback for
@@ -208,7 +224,8 @@ comment (`G04 #@! TF.FileFunction,Paste,Top*`):
 
 Other functions, such as `Glue,Top` or `AssemblyDrawing,Bot`, only tell the side
 of a `fabrication-layer`. Without a file function, the file name and its
-extension decide. Excellon files are recognized by their name and content.
+extension decide. Excellon files are recognized by their name and content. A layer whose
+file states one of the functions of the table has `isRoleStated: true`.
 
 ### Flashes
 

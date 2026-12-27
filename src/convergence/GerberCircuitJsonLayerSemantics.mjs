@@ -110,6 +110,22 @@ export class GerberCircuitJsonLayerSemantics {
     }
 
     /**
+     * Returns whether a file states itself that it holds the board profile. All
+     * its strokes belong to edges then. A layer that only its name makes an
+     * outline can hold drawings as well.
+     * @param {Record<string, any>} layer Native layer.
+     * @returns {boolean} Whether the file names its function.
+     */
+    static isStatedOutline(layer) {
+        const [functionName = ''] =
+            GerberCircuitJsonLayerSemantics.#fileFunction(layer)
+        return functionName
+            ? functionName.trim().toLowerCase() === 'profile'
+            : layer?.isRoleStated === true &&
+                  GerberCircuitJsonLayerSemantics.isBoardOutline(layer)
+    }
+
+    /**
      * Lets notes name the layer of the board that they lie on. Artwork of the
      * solder mask and some artwork of the solder paste have no type of their own
      * in CircuitJSON.

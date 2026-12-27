@@ -65,7 +65,7 @@ export class GerberPcbSvgRenderer {
             '<g class="gerber-coordinate-space" transform="' +
             GerberPcbLayerViewModel.coordinateTransform(bounds, side) +
             '">' +
-            GerberBoardFillPathRenderer.render(layers) +
+            GerberBoardFillPathRenderer.render(layers, sourceLayers) +
             // Boards flash the same few macros many times.
             GerberCircuitJsonMacroImages.during(() =>
                 layers

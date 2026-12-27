@@ -63,6 +63,16 @@ export class GerberLayerRoleResolver {
     }
 
     /**
+     * Tells whether a file states its role itself, so that its name does not
+     * matter.
+     * @param {string} contentText Source text.
+     * @returns {boolean}
+     */
+    static isStated(contentText) {
+        return GerberLayerRoleResolver.#statedLayer(contentText).role !== ''
+    }
+
+    /**
      * Reads the X2 file function. Files in older formats state it in a comment.
      * @param {string} contentText Source text.
      * @returns {{ role: string, side: 'top' | 'bottom' | 'both', isDrill?: boolean, isDocumentation?: boolean, plated?: boolean }} Role, which is empty for functions that name no layer of the board, side, and what the file holds.

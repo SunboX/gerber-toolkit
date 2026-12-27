@@ -10,11 +10,13 @@ export class GerberBoardFillPathRenderer {
     /**
      * Renders a board surface from the profile layer when one is available.
      * @param {object[]} layers Source layers selected for rendering.
+     * @param {object[]} [boardLayers] All source layers, so that the surface is the same on both sides.
      * @returns {string}
      */
-    static render(layers) {
+    static render(layers, boardLayers = layers) {
         const outline = GerberScene3dOutlineContourResolver.resolve(
-            Array.isArray(layers) ? layers : []
+            Array.isArray(layers) ? layers : [],
+            boardLayers
         )
         const path = GerberBoardFillPathRenderer.#boardFillPath(
             outline.segments,

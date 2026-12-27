@@ -137,6 +137,10 @@ Version 0.4.22 lets CircuitJSON rows tell whether copper is a pad, a track, a vi
 viewers can hide the same objects everywhere. See the
 [0.4.22 release notes](docs/release-notes-v0.4.22.md).
 
+Version 0.4.23 finds the edge of a board in 3D scenes and drawings in whatever order and direction a
+file draws its strokes. Exported boards keep their round corners. See the
+[0.4.23 release notes](docs/release-notes-v0.4.23.md).
+
 No Gerber functionality was removed. The complete 0.1.21 parser, renderer,
 interaction, and native 3D APIs remain available from
 `gerber-toolkit/extensions`. See the [migration guide](docs/migration.md).
@@ -248,6 +252,7 @@ const nativeScene = PcbScene3dBuilder.build(nativeDocument)
 - [API](docs/api.md)
 - [Capabilities](docs/capabilities.md)
 - [Migration from 0.1.21](docs/migration.md)
+- [0.4.23 release notes](docs/release-notes-v0.4.23.md)
 - [0.4.22 release notes](docs/release-notes-v0.4.22.md)
 - [0.4.21 release notes](docs/release-notes-v0.4.21.md)
 - [0.4.20 release notes](docs/release-notes-v0.4.20.md)

@@ -29,7 +29,10 @@ export class GerberParser {
     static parseArrayBuffer(fileName, buffer, options = {}) {
         const bytes = GerberParser.#toUint8Array(buffer)
         const text = new TextDecoder('utf-8').decode(bytes)
-        const role = GerberLayerRoleResolver.resolve(fileName, text)
+        const role = {
+            ...GerberLayerRoleResolver.resolve(fileName, text),
+            isStated: GerberLayerRoleResolver.isStated(text)
+        }
         const layer =
             role.isDrill && !GerberFabricationText.isGerber(text)
                 ? GerberParser.#parseDrillLayer(fileName, text, role, options)
@@ -910,7 +913,7 @@ export class GerberParser {
     /**
      * Builds one layer model.
      * @param {string} fileName Source file name.
-     * @param {{ role: string, side: string, isDocumentation?: boolean }} role Role metadata.
+     * @param {{ role: string, side: string, isDocumentation?: boolean, isStated?: boolean }} role Role metadata.
      * @param {{ unit: string, primitives: object[], drills: object[], diagnostics: object[], bounds: object, attributes?: object, options: object }} payload Parsed payload.
      * @returns {object}
      */
@@ -920,6 +923,7 @@ export class GerberParser {
             fileName,
             role: role.role,
             side: role.side,
+            ...(role.isStated ? { isRoleStated: true } : {}),
             unit: payload.unit,
             isDocumentation: Boolean(role.isDocumentation),
             primitives: payload.primitives,

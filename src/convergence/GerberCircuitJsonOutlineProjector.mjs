@@ -357,15 +357,16 @@ export class GerberCircuitJsonOutlineProjector {
         }
         const darkChains =
             GerberCircuitJsonOutlineProjector.#closedChains(darkSegments)
-        const eligibleDark =
-            GerberCircuitJsonOutlineProjector.#isExplicitProfile(layer)
-                ? [...darkRegions, ...darkChains]
-                : [
-                      ...darkRegions,
-                      ...GerberCircuitJsonOutlineProjector.#sourceClosedChains(
-                          darkSegments
-                      )
-                  ]
+        const eligibleDark = GerberCircuitJsonLayerSemantics.isStatedOutline(
+            layer
+        )
+            ? [...darkRegions, ...darkChains]
+            : [
+                  ...darkRegions,
+                  ...GerberCircuitJsonOutlineProjector.#sourceClosedChains(
+                      darkSegments
+                  )
+              ]
         return {
             dark: [...darkRegions, ...darkChains],
             eligibleDark,
@@ -376,25 +377,6 @@ export class GerberCircuitJsonOutlineProjector {
                 )
             ]
         }
-    }
-
-    /**
-     * Returns whether X2 metadata explicitly declares a Profile layer.
-     * @param {Record<string, any>} layer Native outline layer.
-     * @returns {boolean} Whether the first FileFunction token is Profile.
-     */
-    static #isExplicitProfile(layer) {
-        const value = layer?.attributes?.file?.FileFunction
-        const tokens = Array.isArray(value)
-            ? value
-            : typeof value === 'string'
-              ? value.split(',')
-              : []
-        return (
-            String(tokens[0] || '')
-                .trim()
-                .toLowerCase() === 'profile'
-        )
     }
 
     /**

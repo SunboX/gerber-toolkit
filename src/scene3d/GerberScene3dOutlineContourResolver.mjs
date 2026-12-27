@@ -1,6 +1,9 @@
+import { GerberCircuitJsonLayerSemantics } from '../convergence/GerberCircuitJsonLayerSemantics.mjs'
 import { GerberArcSampler } from '../core/gerber/GerberArcSampler.mjs'
 import { GerberScene3dArcGeometry } from './GerberScene3dArcGeometry.mjs'
 import { GerberScene3dLayerClassifier } from './GerberScene3dLayerClassifier.mjs'
+import { GerberScene3dShownPlaces } from './GerberScene3dShownPlaces.mjs'
+import { GerberScene3dStrokeLoops } from './GerberScene3dStrokeLoops.mjs'
 
 const CONNECT_EPSILON_MM = 0.01
 const CORNER_EPSILON_MM = 0.5
@@ -9,69 +12,263 @@ const CORNER_EPSILON_MM = 0.5
  * no arc may reach a half circle.
  */
 const MAX_ARC_SWEEP = (Math.PI * 2) / 3
+/** Corners of a board on the way around it, each between two of its edges. */
+const CORNERS = [
+    ['left', 'top'],
+    ['top', 'right'],
+    ['right', 'bottom'],
+    ['bottom', 'left']
+]
+/** Smallest share of its box that a perimeter with closed gaps has to fill. */
+const MIN_PERIMETER_SHARE = 0.25
+/** Smallest share of the largest contour, and of all shapes, that a whole board takes. */
+const BOARD_SHARE = 0.75
+/** Share of all shapes that no cutout lies around. */
+const CUTOUT_SHARE = 0.1
 
 /**
  * Resolves the source contour that should define the generated 3D board body.
+ * @typedef {object} DrawnContours Contours of all outline layers. Those that end where they start are closed.
+ * @property {object[][]} ordered Contours that the files draw in one go.
+ * @property {object[][]} joined Closed contours in one go, and loops and chains of loose strokes.
+ * @property {object[][]} open Chains that stay open when all loose strokes are joined.
+ * @property {{ contour: object[], isStated: boolean }[]} cutters Closed contours that cut the board where they lie inside of it, and whether their file states the profile.
+ * @property {boolean} isStated Whether a file states that it holds the profile of the board.
  */
 export class GerberScene3dOutlineContourResolver {
     /**
      * Resolves board outline source segments and optional selected-contour bounds.
-     * @param {object[]} layers Fabrication layers.
-     * @returns {{ segments: object[], bounds: { minX: number, minY: number, maxX: number, maxY: number } | null }}
+     * @param {object[]} layers Fabrication layers with the outlines to resolve.
+     * @param {object[]} [boardLayers] All layers of the board, also when only some of them are shown. Their shapes tell boards from cutouts.
+     * @returns {{ segments: object[], bounds: { minX: number, minY: number, maxX: number, maxY: number } | null, cutouts: { x: number, y: number }[][] }}
      */
-    static resolve(layers) {
-        const allSegments =
-            GerberScene3dOutlineContourResolver.#sourceSegments(layers)
-        const contours =
-            GerberScene3dOutlineContourResolver.#connectedContours(allSegments)
-        const selectedSegments =
-            GerberScene3dOutlineContourResolver.#selectOuterClosedContour(
-                contours
-            )
-        const fallbackBounds = allSegments.length
-            ? GerberScene3dOutlineContourResolver.#segmentBounds(allSegments)
-            : null
-        const synthesizedSegments = selectedSegments.length
-            ? []
-            : GerberScene3dOutlineContourResolver.#synthesizeCornerPerimeter(
-                  contours,
-                  fallbackBounds
+    static resolve(layers, boardLayers = layers) {
+        const drawn = GerberScene3dOutlineContourResolver.#drawnContours(
+            layers || []
+        )
+        const places = new GerberScene3dShownPlaces(boardLayers || [])
+        const fallbackBounds = drawn.ordered.length
+            ? GerberScene3dOutlineContourResolver.#segmentBounds(
+                  drawn.ordered.flat()
               )
-        const boardSegments = selectedSegments.length
-            ? selectedSegments
-            : synthesizedSegments
-        const bounds = boardSegments.length
-            ? GerberScene3dOutlineContourResolver.#segmentBounds(boardSegments)
+            : null
+        const selectedSegments =
+            GerberScene3dOutlineContourResolver.#boardContour(
+                drawn,
+                fallbackBounds,
+                places
+            )
+        const bounds = selectedSegments.length
+            ? GerberScene3dOutlineContourResolver.#segmentBounds(
+                  selectedSegments
+              )
             : fallbackBounds
 
         return {
-            segments: boardSegments,
+            segments: selectedSegments,
             bounds,
             cutouts: GerberScene3dOutlineContourResolver.#closedCutoutContours(
-                contours,
+                drawn,
                 selectedSegments,
-                bounds
+                places
             )
         }
     }
 
     /**
-     * Builds outline segments in source millimeter coordinates.
+     * Collects the contours of all outline layers. A file may draw an edge as
+     * strokes in any order and direction, so those that are not closed in one
+     * go are joined at their ends. When a file states that it is the profile,
+     * its loops cut the board, and loose strokes of other files are drawings.
+     * Without such a file, loops of loose strokes can be drawings as well, so
+     * they do not cut, by the same rule as for the cutouts in CircuitJSON.
      * @param {object[]} layers Fabrication layers.
+     * @returns {DrawnContours}
+     */
+    static #drawnContours(layers) {
+        const outlines = layers.filter(
+            (layer) =>
+                GerberScene3dLayerClassifier.isBoardOutline(layer) &&
+                layer.primitives?.length
+        )
+        const drawn = {
+            ordered: [],
+            joined: [],
+            open: [],
+            cutters: [],
+            isStated: outlines.some((layer) =>
+                GerberCircuitJsonLayerSemantics.isStatedOutline(layer)
+            )
+        }
+        for (const layer of outlines) {
+            const isStated =
+                GerberCircuitJsonLayerSemantics.isStatedOutline(layer)
+            const strokes = []
+            for (const contour of GerberScene3dOutlineContourResolver.#connectedContours(
+                GerberScene3dOutlineContourResolver.#layerSegments(layer)
+            )) {
+                drawn.ordered.push(contour)
+                if (GerberScene3dStrokeLoops.isLoop(contour)) {
+                    drawn.joined.push(contour)
+                    drawn.cutters.push({ contour, isStated })
+                } else {
+                    for (const stroke of contour) strokes.push(stroke)
+                }
+            }
+
+            if (drawn.isStated && !isStated) continue
+
+            const { loops, chains } = GerberScene3dStrokeLoops.join(strokes)
+            for (const loop of loops) {
+                drawn.joined.push(loop)
+                if (isStated) drawn.cutters.push({ contour: loop, isStated })
+            }
+            for (const chain of chains) {
+                drawn.joined.push(chain)
+                drawn.open.push(chain)
+            }
+        }
+        return drawn
+    }
+
+    /**
+     * Returns the contour of the board. A contour in one go comes first: Where
+     * only the name of a file tells that it holds the outline, a drawing of
+     * loose strokes may lie around the board.
+     * @param {DrawnContours} drawn Contours of all outline layers.
+     * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} bounds Bounds of all contours.
+     * @param {GerberScene3dShownPlaces} places Places of all shapes.
+     * @returns {object[]} Closed contour. Without segments, the board fills the bounds.
+     */
+    static #boardContour(drawn, bounds, places) {
+        const ordered =
+            GerberScene3dOutlineContourResolver.#selectOuterClosedContour(
+                drawn.ordered
+            )
+        const joined =
+            GerberScene3dOutlineContourResolver.#selectOuterClosedContour(
+                drawn.joined
+            )
+        if (
+            ordered.length &&
+            (!drawn.isStated || ordered === joined) &&
+            !GerberScene3dOutlineContourResolver.#isCutout(
+                ordered,
+                bounds,
+                places
+            )
+        ) {
+            return ordered
+        }
+        if (
+            joined.length &&
+            !GerberScene3dOutlineContourResolver.#isCutout(
+                joined,
+                bounds,
+                places
+            ) &&
+            !GerberScene3dOutlineContourResolver.#isOneOfSeveral(
+                joined,
+                drawn.joined,
+                places
+            )
+        ) {
+            return joined
+        }
+
+        return GerberScene3dOutlineContourResolver.#synthesizeCornerPerimeter(
+            drawn.open,
+            bounds
+        )
+    }
+
+    /**
+     * Tells whether a closed contour is a cutout of an edge that has gaps. All
+     * others reach further then, and hardly anything lies inside of it.
+     * @param {object[]} contour Closed contour.
+     * @param {{ minX: number, minY: number, maxX: number, maxY: number }} bounds Bounds of all contours.
+     * @param {GerberScene3dShownPlaces} places Places of all shapes.
+     * @returns {boolean}
+     */
+    static #isCutout(contour, bounds, places) {
+        const inner =
+            GerberScene3dOutlineContourResolver.#segmentBounds(contour)
+        return (
+            inner.minX > bounds.minX + CONNECT_EPSILON_MM &&
+            inner.maxX < bounds.maxX - CONNECT_EPSILON_MM &&
+            inner.minY > bounds.minY + CONNECT_EPSILON_MM &&
+            inner.maxY < bounds.maxY - CONNECT_EPSILON_MM &&
+            GerberScene3dOutlineContourResolver.#shareInside(contour, places) <
+                CUTOUT_SHARE
+        )
+    }
+
+    /**
+     * Tells whether a closed contour is the edge of one of several boards. Then
+     * other ones beside it lie around shapes as well.
+     * @param {object[]} contour Closed contour.
+     * @param {object[][]} contours All contours.
+     * @param {GerberScene3dShownPlaces} places Places of all shapes.
+     * @returns {boolean}
+     */
+    static #isOneOfSeveral(contour, contours, places) {
+        const bounds =
+            GerberScene3dOutlineContourResolver.#segmentBounds(contour)
+        const beside = contours.filter(
+            (other) =>
+                !GerberScene3dOutlineContourResolver.#liesWithin(
+                    GerberScene3dOutlineContourResolver.#segmentBounds(other),
+                    bounds
+                ) && GerberScene3dStrokeLoops.isLoop(other)
+        )
+        return (
+            beside.length > 0 &&
+            GerberScene3dOutlineContourResolver.#shareInside(contour, places) <
+                BOARD_SHARE &&
+            beside.some(
+                (other) =>
+                    GerberScene3dOutlineContourResolver.#shareInside(
+                        other,
+                        places
+                    ) > 0
+            )
+        )
+    }
+
+    /**
+     * Returns which share of all shapes a contour lies around.
+     * @param {object[]} contour Closed contour.
+     * @param {GerberScene3dShownPlaces} places Places of all shapes.
+     * @returns {number} NaN when there are no shapes.
+     */
+    static #shareInside(contour, places) {
+        return places.shareInside(GerberScene3dStrokeLoops.points(contour))
+    }
+
+    /**
+     * Tells whether some extents lie in other ones, or touch them from inside.
+     * @param {{ minX: number, minY: number, maxX: number, maxY: number }} inner Extents.
+     * @param {{ minX: number, minY: number, maxX: number, maxY: number }} outer Extents that can lie around them.
+     * @returns {boolean}
+     */
+    static #liesWithin(inner, outer) {
+        return (
+            inner.minX >= outer.minX - CONNECT_EPSILON_MM &&
+            inner.maxX <= outer.maxX + CONNECT_EPSILON_MM &&
+            inner.minY >= outer.minY - CONNECT_EPSILON_MM &&
+            inner.maxY <= outer.maxY + CONNECT_EPSILON_MM
+        )
+    }
+
+    /**
+     * Builds outline segments of one layer in source millimeter coordinates.
+     * @param {object} layer Outline layer.
      * @returns {object[]}
      */
-    static #sourceSegments(layers) {
-        return (layers || [])
-            .filter((layer) =>
-                GerberScene3dLayerClassifier.isBoardOutline(layer)
-            )
-            .flatMap((layer) =>
-                (layer.primitives || []).flatMap((primitive) =>
-                    GerberScene3dOutlineContourResolver.#primitiveToSegments(
-                        primitive
-                    )
-                )
-            )
+    static #layerSegments(layer) {
+        return (layer.primitives || []).flatMap((primitive) =>
+            GerberScene3dOutlineContourResolver.#primitiveToSegments(primitive)
+        )
     }
 
     /**
@@ -176,41 +373,40 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Selects the largest credible closed contour from source-ordered contours.
+     * Selects the largest credible closed contour.
      * @param {object[][]} contours Source contours.
      * @returns {object[]}
      */
     static #selectOuterClosedContour(contours) {
-        const largestConnectedArea = Math.max(
-            0,
-            ...contours.map((contour) =>
+        let largestArea = 0
+        let selected = []
+        let selectedScore = -1
+        for (const contour of contours) {
+            largestArea = Math.max(
+                largestArea,
                 GerberScene3dOutlineContourResolver.#boundingArea(contour)
             )
-        )
-        const selected =
-            contours
-                .filter((contour) =>
-                    GerberScene3dOutlineContourResolver.#isClosedContour(
-                        contour
-                    )
-                )
-                .sort(
-                    (left, right) =>
-                        GerberScene3dOutlineContourResolver.#contourScore(
-                            right
-                        ) -
-                        GerberScene3dOutlineContourResolver.#contourScore(left)
-                )[0] || []
+            if (!GerberScene3dStrokeLoops.isLoop(contour)) {
+                continue
+            }
+            const score =
+                GerberScene3dOutlineContourResolver.#contourScore(contour)
+            if (score > selectedScore) {
+                selected = contour
+                selectedScore = score
+            }
+        }
 
         return GerberScene3dOutlineContourResolver.#boundingArea(selected) >=
-            largestConnectedArea * 0.75
+            largestArea * BOARD_SHARE
             ? selected
             : []
     }
 
     /**
-     * Synthesizes a closed perimeter from four boundary corner fragments.
-     * @param {object[][]} contours Source contours.
+     * Synthesizes a closed perimeter from the open contours that lie in the
+     * corners of the board. One of them can reach around several corners.
+     * @param {object[][]} contours Open source contours.
      * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} bounds Source bounds.
      * @returns {object[]}
      */
@@ -219,98 +415,81 @@ export class GerberScene3dOutlineContourResolver {
             return []
         }
 
-        const topLeft = GerberScene3dOutlineContourResolver.#findCornerContour(
-            contours,
-            bounds,
-            'left',
-            'top'
-        )
-        const topRight = GerberScene3dOutlineContourResolver.#findCornerContour(
-            contours,
-            bounds,
-            'top',
-            'right'
-        )
-        const bottomRight =
-            GerberScene3dOutlineContourResolver.#findCornerContour(
+        const corners = CORNERS.map(([from, to]) => ({
+            from,
+            to,
+            contour: GerberScene3dOutlineContourResolver.#findCornerContour(
                 contours,
                 bounds,
-                'right',
-                'bottom'
+                from,
+                to
             )
-        const bottomLeft =
-            GerberScene3dOutlineContourResolver.#findCornerContour(
-                contours,
-                bounds,
-                'bottom',
-                'left'
-            )
-
-        if (!topLeft || !topRight || !bottomRight || !bottomLeft) {
+        }))
+        if (corners.some(({ contour }) => !contour)) {
             return []
         }
 
-        return GerberScene3dOutlineContourResolver.#connectContours([
-            GerberScene3dOutlineContourResolver.#orientContour(
-                topLeft,
-                bounds,
-                'left',
-                'top'
-            ),
-            GerberScene3dOutlineContourResolver.#orientContour(
-                topRight,
-                bounds,
-                'top',
-                'right'
-            ),
-            GerberScene3dOutlineContourResolver.#orientContour(
-                bottomRight,
-                bounds,
-                'right',
-                'bottom'
-            ),
-            GerberScene3dOutlineContourResolver.#orientContour(
-                bottomLeft,
-                bounds,
-                'bottom',
-                'left'
+        // The way starts at a corner where another contour begins.
+        const first = corners.findIndex(
+            ({ contour }, index) => contour !== corners.at(index - 1).contour
+        )
+        const parts = []
+        for (let index = 0; index < corners.length; index += 1) {
+            const corner =
+                corners[(Math.max(first, 0) + index) % corners.length]
+            const previous = parts.at(-1)
+            if (previous?.contour === corner.contour) {
+                previous.to = corner.to
+            } else {
+                parts.push({ ...corner })
+            }
+        }
+
+        const perimeter = GerberScene3dOutlineContourResolver.#connectContours(
+            parts.map(({ contour, from, to }) =>
+                GerberScene3dOutlineContourResolver.#orientContour(
+                    contour,
+                    bounds,
+                    from,
+                    to
+                )
             )
-        ])
+        )
+        return GerberScene3dStrokeLoops.area(perimeter) >=
+            GerberScene3dOutlineContourResolver.#boundingArea(perimeter) *
+                MIN_PERIMETER_SHARE
+            ? perimeter
+            : []
     }
 
     /**
-     * Finds one non-closed contour touching two adjacent boundary edges.
-     * @param {object[][]} contours Source contours.
+     * Finds the largest contour that touches two adjacent boundary edges.
+     * @param {object[][]} contours Open source contours.
      * @param {{ minX: number, minY: number, maxX: number, maxY: number }} bounds Source bounds.
      * @param {'left' | 'right' | 'top' | 'bottom'} firstEdge First edge.
      * @param {'left' | 'right' | 'top' | 'bottom'} secondEdge Second edge.
      * @returns {object[] | null}
      */
     static #findCornerContour(contours, bounds, firstEdge, secondEdge) {
-        return (
-            (contours || [])
-                .filter(
-                    (contour) =>
-                        !GerberScene3dOutlineContourResolver.#isClosedContour(
-                            contour
-                        )
+        let found = null
+        let foundArea = 0
+        for (const contour of contours) {
+            const area =
+                GerberScene3dOutlineContourResolver.#boundingArea(contour)
+            if (
+                area > foundArea &&
+                GerberScene3dOutlineContourResolver.#contourTouchesEdges(
+                    contour,
+                    bounds,
+                    firstEdge,
+                    secondEdge
                 )
-                .filter((contour) =>
-                    GerberScene3dOutlineContourResolver.#contourTouchesEdges(
-                        contour,
-                        bounds,
-                        firstEdge,
-                        secondEdge
-                    )
-                )
-                .sort(
-                    (left, right) =>
-                        GerberScene3dOutlineContourResolver.#boundingArea(
-                            right
-                        ) -
-                        GerberScene3dOutlineContourResolver.#boundingArea(left)
-                )[0] || null
-        )
+            ) {
+                found = contour
+                foundArea = area
+            }
+        }
+        return found
     }
 
     /**
@@ -405,7 +584,7 @@ export class GerberScene3dOutlineContourResolver {
             )
 
         return reverseDistance < currentDistance
-            ? GerberScene3dOutlineContourResolver.#reverseContour(contour)
+            ? GerberScene3dStrokeLoops.reverse(contour)
             : contour
     }
 
@@ -454,41 +633,6 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Reverses one contour's segment order and direction.
-     * @param {object[]} contour Source contour.
-     * @returns {object[]}
-     */
-    static #reverseContour(contour) {
-        return [...(contour || [])]
-            .reverse()
-            .map((segment) =>
-                GerberScene3dOutlineContourResolver.#reverseSegment(segment)
-            )
-    }
-
-    /**
-     * Reverses one segment's endpoints, and the turn of an arc.
-     * @param {object} segment Source segment.
-     * @returns {object}
-     */
-    static #reverseSegment(segment) {
-        return {
-            ...segment,
-            x1: segment.x2,
-            y1: segment.y2,
-            x2: segment.x1,
-            y2: segment.y1,
-            ...(segment.type === 'arc'
-                ? {
-                      i: segment.cx - segment.x2,
-                      j: segment.cy - segment.y2,
-                      clockwise: !segment.clockwise
-                  }
-                : {})
-        }
-    }
-
-    /**
      * Resolves distance from one point to a boundary edge.
      * @param {{ x: number, y: number }} point Source point.
      * @param {object} bounds Board bounds.
@@ -503,106 +647,84 @@ export class GerberScene3dOutlineContourResolver {
     }
 
     /**
-     * Resolves smaller closed contours as explicit board cutouts.
-     * @param {object[][]} contours Source contours.
-     * @param {object[]} selectedOuter Selected outer contour.
-     * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} bounds Board bounds.
-     * @returns {{ x: number, y: number }[][]}
+     * Resolves closed contours as explicit board cutouts. They lie in the
+     * extents of the board and take less than half of its area, which a line
+     * along its edge does not. A file that states the profile can have larger
+     * windows, too: Hardly any shape of the board lies inside of them. Without
+     * the contour of a board, closed contours beside each other are boards, and
+     * only what lies inside of another contour is cut.
+     * @param {DrawnContours} drawn Contours of all outline layers.
+     * @param {object[]} board Selected contour of the board.
+     * @param {GerberScene3dShownPlaces} places Places of all shapes.
+     * @returns {{ x: number, y: number }[][]} Every cutout once, even if it is drawn several times.
      */
-    static #closedCutoutContours(contours, selectedOuter, bounds) {
-        return (contours || [])
-            .filter((contour) => contour !== selectedOuter)
-            .filter((contour) =>
-                GerberScene3dOutlineContourResolver.#isClosedContour(contour)
-            )
-            .filter((contour) =>
-                GerberScene3dOutlineContourResolver.#isInnerCutoutContour(
-                    contour,
-                    bounds
-                )
-            )
-            .map((contour) =>
-                GerberScene3dOutlineContourResolver.#contourPoints(contour)
-            )
-    }
+    static #closedCutoutContours(drawn, board, places) {
+        const measure = (contour) => ({
+            contour,
+            area: GerberScene3dStrokeLoops.area(contour),
+            bounds: GerberScene3dOutlineContourResolver.#segmentBounds(contour)
+        })
+        const shareIn = ({ contour }) =>
+            GerberScene3dOutlineContourResolver.#shareInside(contour, places)
+        const around = (board.length ? [board] : drawn.joined).map(measure)
+        const known = new Set()
+        const cutouts = []
+        for (const { contour, isStated } of drawn.cutters) {
+            const inner = measure(contour)
+            const key = [inner.area, ...Object.values(inner.bounds)]
+                .map((value) => Math.round(value / CONNECT_EPSILON_MM))
+                .join()
+            if (known.has(key)) continue
 
-    /**
-     * Returns true when one closed contour is inside the board extents.
-     * @param {object[]} contour Source contour.
-     * @param {{ minX: number, minY: number, maxX: number, maxY: number } | null} bounds Board bounds.
-     * @returns {boolean}
-     */
-    static #isInnerCutoutContour(contour, bounds) {
-        if (!bounds) {
-            return false
+            known.add(key)
+            const isCut = around.some(
+                (outer) =>
+                    outer.contour !== contour &&
+                    GerberScene3dOutlineContourResolver.#liesWithin(
+                        inner.bounds,
+                        outer.bounds
+                    ) &&
+                    (inner.area < outer.area / 2 ||
+                        (isStated &&
+                            shareIn(inner) < shareIn(outer) * CUTOUT_SHARE))
+            )
+            if (isCut) cutouts.push(GerberScene3dStrokeLoops.points(contour))
         }
-
-        const cutoutBounds =
-            GerberScene3dOutlineContourResolver.#segmentBounds(contour)
-        const boardArea =
-            Math.max(bounds.maxX - bounds.minX, 0) *
-            Math.max(bounds.maxY - bounds.minY, 0)
-        const cutoutArea =
-            GerberScene3dOutlineContourResolver.#boundingArea(contour)
-
-        return (
-            cutoutArea > 0.000001 &&
-            cutoutArea < boardArea * 0.5 &&
-            cutoutBounds.minX >= bounds.minX - CONNECT_EPSILON_MM &&
-            cutoutBounds.maxX <= bounds.maxX + CONNECT_EPSILON_MM &&
-            cutoutBounds.minY >= bounds.minY - CONNECT_EPSILON_MM &&
-            cutoutBounds.maxY <= bounds.maxY + CONNECT_EPSILON_MM
-        )
+        return cutouts
     }
 
     /**
-     * Splits source-ordered outline strokes whenever the drawing pen jumps.
+     * Splits source-ordered outline strokes whenever the drawing pen jumps, and
+     * where it is back at its start. What follows there is another contour.
      * @param {object[]} segments Source segments.
      * @returns {object[][]}
      */
     static #connectedContours(segments) {
         const contours = []
-        let current = []
-
-        for (const segment of segments || []) {
-            const previous = current[current.length - 1]
+        let start = null
+        let end = null
+        let hasLeft = false
+        for (const segment of segments) {
+            const from =
+                GerberScene3dOutlineContourResolver.#startPoint(segment)
             if (
-                previous &&
-                !GerberScene3dOutlineContourResolver.#pointsNear(
-                    GerberScene3dOutlineContourResolver.#endPoint(previous),
-                    GerberScene3dOutlineContourResolver.#startPoint(segment)
-                )
+                !end ||
+                !GerberScene3dOutlineContourResolver.#pointsNear(end, from)
             ) {
-                contours.push(current)
-                current = []
+                contours.push([])
+                start = from
+                hasLeft = false
             }
 
-            current.push(segment)
+            contours.at(-1).push(segment)
+            end = GerberScene3dOutlineContourResolver.#endPoint(segment)
+            if (!GerberScene3dOutlineContourResolver.#pointsNear(start, end)) {
+                hasLeft = true
+            } else if (hasLeft) {
+                end = null
+            }
         }
-
-        if (current.length) {
-            contours.push(current)
-        }
-
         return contours
-    }
-
-    /**
-     * Returns true when one contour returns to its starting point and has an
-     * area. Two lines have none, while a line and an arc do.
-     * @param {object[]} contour Source contour.
-     * @returns {boolean}
-     */
-    static #isClosedContour(contour) {
-        const points =
-            GerberScene3dOutlineContourResolver.#contourPoints(contour)
-        return (
-            points.length > 3 &&
-            GerberScene3dOutlineContourResolver.#pointsNear(
-                points[0],
-                points[points.length - 1]
-            )
-        )
     }
 
     /**
@@ -612,8 +734,7 @@ export class GerberScene3dOutlineContourResolver {
      */
     static #contourScore(contour) {
         return (
-            Math.abs(GerberScene3dOutlineContourResolver.#signedArea(contour)) *
-                1000000 +
+            GerberScene3dStrokeLoops.area(contour) * 1000000 +
             GerberScene3dOutlineContourResolver.#boundingArea(contour)
         )
     }
@@ -634,47 +755,6 @@ export class GerberScene3dOutlineContourResolver {
             Math.max(bounds.maxX - bounds.minX, 0) *
             Math.max(bounds.maxY - bounds.minY, 0)
         )
-    }
-
-    /**
-     * Computes approximate signed area from ordered contour points.
-     * @param {object[]} contour Source contour.
-     * @returns {number}
-     */
-    static #signedArea(contour) {
-        const points =
-            GerberScene3dOutlineContourResolver.#contourPoints(contour)
-
-        let area = 0
-        for (let index = 0; index < points.length - 1; index += 1) {
-            const current = points[index]
-            const next = points[index + 1]
-            area += current.x * next.y - next.x * current.y
-        }
-
-        return area / 2
-    }
-
-    /**
-     * Builds an ordered closed point loop from one contour.
-     * @param {object[]} contour Source contour.
-     * @returns {{ x: number, y: number }[]}
-     */
-    static #contourPoints(contour) {
-        const points = (contour || []).flatMap((segment) =>
-            segment.type === 'arc'
-                ? GerberArcSampler.points(segment).slice(0, -1)
-                : [GerberScene3dOutlineContourResolver.#startPoint(segment)]
-        )
-        if (contour?.length) {
-            points.push(
-                GerberScene3dOutlineContourResolver.#endPoint(
-                    contour[contour.length - 1]
-                )
-            )
-        }
-
-        return points
     }
 
     /**
