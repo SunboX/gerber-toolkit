@@ -1,5 +1,7 @@
 # gerber-toolkit
 
+[![AI-assisted PRs welcome](https://img.shields.io/badge/AI--assisted_PRs-welcome-brightgreen)](https://github.com/SunboX/gerber-toolkit/blob/main/AI_POLICY.md)
+
 Browser-safe Gerber and Excellon parsing into immutable CircuitJSON document
 envelopes, plus the shared ECAD rendering, interaction, query, manufacturing,
 simulation, and 3D scene APIs.
